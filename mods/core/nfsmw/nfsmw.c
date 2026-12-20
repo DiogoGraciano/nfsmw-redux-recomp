@@ -3,12 +3,12 @@
  * What the community widescreen fix (ThirteenAG, MIT; see NOTICE) did with
  * patched code bytes, done for a recompiled game: game.toml redirects and
  * patches the instructions involved to read slots in the section padding
- * (0x00a37800-0x00a3782f), and this mod fills those slots and hooks whole
+ * (0x00a1e800-0x00a1e82f), and this mod fills those slots and hooks whole
  * functions.
  *
  * SIMULATION RATE. The engine steps and caps its frames at 1/60 s. The timer
  * constructor's argument (a code immediate) is rewritten on the stack, three
- * readers of the pooled 1/60 read slot 0x00a37800, and World_Service's initial
+ * readers of the pooled 1/60 read slot 0x00a1e800, and World_Service's initial
  * timestep (.data) is written.
  *
  * RESOLUTION. 0x006c27d0 maps the video option to a width and height. The
@@ -70,6 +70,9 @@
  * of the sections not yet loaded are queued for native/pacing.c, which asks
  * the web player to prefetch them into its cache. Nothing is loaded into the
  * game's pool and the streamer's own decisions are unchanged. */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "pop_mod_api.h"
 #include <math.h>
 #include <stdio.h>
@@ -110,25 +113,25 @@ POP_MOD_DECLARE_ABI();
 #define SECTIONS_TO_LOAD 0x0072c750u     /* thiscall (VSM; LoadingSection *, short *, max) -> n */
 
 /* Data */
-#define REDIRECTED_FRAME_TIME 0x00a37800u
-#define SLOT_FOV_H 0x00a37804u
-#define SLOT_FOV_HALF 0x00a37808u
-#define SLOT_FOV_V 0x00a3780cu
-#define SLOT_FOV_ASPECT 0x00a37810u
-#define SLOT_SHADOW_H 0x00a37818u
-#define SLOT_SHADOW_DISTANCE 0x00a3781cu
-#define SLOT_MIRROR_A 0x00a37824u
-#define SLOT_MIRROR_B 0x00a37828u
-#define SLOT_RES_LAST 0x00a37830u   /* entries - 1 */
-#define SLOT_RES_COUNT 0x00a37834u  /* entries */
-#define SLOT_RES_SAVED 0x00a37838u  /* the registry value, packed */
-#define TABLE_RES_SUPPORTED 0x00a37840u
-#define TABLE_RES_REFRESH 0x00a37940u
-#define TABLE_RES_LABEL 0x00a37a40u
-#define SLOT_FMV_BOTTOM 0x00a37b40u
-#define SLOT_FMV_RIGHT 0x00a37b44u
-#define SLOT_FMV_TOP 0x00a37b48u
-#define SLOT_FMV_LEFT 0x00a37b4cu
+#define REDIRECTED_FRAME_TIME 0x00a1e800u
+#define SLOT_FOV_H 0x00a1e804u
+#define SLOT_FOV_HALF 0x00a1e808u
+#define SLOT_FOV_V 0x00a1e80cu
+#define SLOT_FOV_ASPECT 0x00a1e810u
+#define SLOT_SHADOW_H 0x00a1e818u
+#define SLOT_SHADOW_DISTANCE 0x00a1e81cu
+#define SLOT_MIRROR_A 0x00a1e824u
+#define SLOT_MIRROR_B 0x00a1e828u
+#define SLOT_RES_LAST 0x00a1e830u   /* entries - 1 */
+#define SLOT_RES_COUNT 0x00a1e834u  /* entries */
+#define SLOT_RES_SAVED 0x00a1e838u  /* the registry value, packed */
+#define TABLE_RES_SUPPORTED 0x00a1e840u
+#define TABLE_RES_REFRESH 0x00a1e940u
+#define TABLE_RES_LABEL 0x00a1ea40u
+#define SLOT_FMV_BOTTOM 0x00a1eb40u
+#define SLOT_FMV_RIGHT 0x00a1eb44u
+#define SLOT_FMV_TOP 0x00a1eb48u
+#define SLOT_FMV_LEFT 0x00a1eb4cu
 /* The part of a movie frame's height its picture covers. */
 #define FMV_PICTURE_HEIGHT 0.796f
 #define RES_MAX 64
@@ -161,10 +164,10 @@ POP_MOD_DECLARE_ABI();
 /* Streaming */
 #define TRACK_STREAMER 0x009aa9d0u   /* TheTrackStreamer */
 #define VSM 0x009a3b50u              /* TheVisibleSectionManager */
-#define SLOT_PACING 0x00a37b60u      /* read by native/pacing.c */
-#define STREAM_RING_HEAD 0x00a37b70u /* ... and the hints it hands on */
-#define STREAM_RING_TAIL 0x00a37b74u
-#define STREAM_RING 0x00a37c00u
+#define SLOT_PACING 0x00a1eb60u      /* read by native/pacing.c */
+#define STREAM_RING_HEAD 0x00a1eb70u /* ... and the hints it hands on */
+#define STREAM_RING_TAIL 0x00a1eb74u
+#define STREAM_RING 0x00a1ec00u
 #define STREAM_RING_SIZE 32u
 #define HOOK_SLOTS 24
 

@@ -4,35 +4,45 @@ Plano incremental em cinco fases para levar *Need for Speed: Most Wanted (2005) 
 
 ---
 
-## Fase 0 — Inventário do Binário, Plugins e Assets do Redux *(em conclusão)*
+## Fase 0 — Inventário do Binário, Plugins e Assets do Redux *(concluída)*
 
 ### Concluído
-- Instalação local localizada em `/mnt/Dados-SSD/Games/NFSMW-Redux` (12 GB).
+- Instalação local localizada em `/mnt/Dados-SSD/Games/NFSMW-Redux` (12 GB) e confirmada como alvo principal.
 - Metadados PE e SHA-256 extraídos para `speed.exe` (`46f2b681...`, 5.926.912 B) e `speed.exe.bak` (`0c5675a0...`, 5.926.912 B).
 - Diff exato de **20 bytes** identificado em `0x00501640..0x00501646` e `0x00501671..0x0050167d` (null-check de `ecx`).
 - Mapeados os **14 `.asi`** + `dinput8.dll` + `fmt.dll`, 69 configs em `scripts/UnlimiterData/`, 167 pastas em `CARS/`, `IDI_VISUALTREATMENT_FX` (`ps_3_0`), `GLOBAL/XenonEffects.tpk`, `GLOBAL/XtendedInputButtons.tpk` e `Retouch Graphics v9` (688 arquivos).
-- Ambiente local auditado (CachyOS, RX 6700 XT / Vulkan 1.4 RADV, `clang 23`, `SDL3 3.4`, `shaderc`, `openal`, `capstone`, `python3` + `pefile`).
+- Base `veritr1x/nfsmw-recomp` + submódulo `kit/` (`veritr1x/recomp-kit`) integrada; virtualenv Python 3.12 criado via `uv` com `kit/requirements.lock`.
+- Pacotes instalados no CachyOS: `cmake 4.5.1`, `ninja 1.13.2`, `vulkan-headers`, `vulkan-validation-layers`, `ccache 4.14.1`, `wayland-protocols` e `ghidra 12.2`.
+- Endereços de `.rdata` e `.text` do `speed.exe.bak` local validados contra `game.toml`; slots de scratchpad/sentinelas realocados de `0x00a37...` para o padding zerado pós-`.rsrc` local (`0x00a1e...`); `10/10` testes em `tests/` passando.
+- Build `--stub` Linux (`SDL3 + Vulkan + glslang + FFmpeg`) concluído em `build/stub/recomp/SpeedRecomp` (após definir `_POSIX_C_SOURCE 200809L` em `mods/core/nfsmw/nfsmw.c` para `clock_gettime`).
 
-### Pendente para encerrar a Fase 0
-- Confirmar com o usuário se a instalação local `/mnt/Dados-SSD/Games/NFSMW-Redux` é a versão exata do Redux alvo.
-- Decidir se a tradução base usará o `speed.exe.bak` local (adaptando o padding `.rsrc` no `game.toml`) ou uma cópia limpa do `speed.exe` 1.3 de 6.029.312 B (`80774c2e...`).
-- Validar correspondência byte-a-byte das seções `.text`/`.rdata`/`.data` do `speed.exe.bak` local contra os endereços de `veritr1x/nfsmw-recomp/game.toml`.
-- Instalar os pacotes faltantes: `cmake`, `ninja`, `vulkan-headers`, `ghidra` (e opcionalmente `vulkan-validation-layers`, `ccache`).
+### Pendente (movido para execução incremental nas Fases 2–4)
 - Catalogar os endereços/hooks de `NFSMWRaceFixes.asi`, `NFSMWGraphics.asi` e `BloomResIncreaser.asi` via análise estática.
 
 ### Critério de saída
-- Manifesto de Fase 0 fechado e `tools/build.py --stub` compilando com sucesso no Linux (`clang` + `Ninja`).
+- ✅ Manifesto de Fase 0 fechado e `tools/build.py --stub` compilando com sucesso no Linux (`clang` + `Ninja`).
 
 ---
 
-## Fase 1 — Base MW 1.3 Compilando e Bootando Nativo no Linux (SDL3 + Vulkan)
+## Fase 1 — Base MW 1.3 Compilando e Bootando Nativo no Linux (SDL3 + Vulkan) *(em andamento — primeiro boot validado)*
 
-### Entregas
-- Integrar `veritr1x/nfsmw-recomp` + `veritr1x/recomp-kit` como base do repositório.
-- Configurar `game.toml` (incluindo o null-check de `0x00501640` nos patches/overrides nativos e realocação de slots se usarmos `speed.exe.bak`).
-- Executar `tools/analyze.py` (Ghidra) e `tools/build.py --regenerate` com o preset `linux` (`clang` + `Ninja`, SDL3 + Vulkan).
-- Validar boot nativo com assets mínimos/isolados (sem depender ainda do Unlimiter), renderização Vulkan no RADV (RX 6700 XT), áudio OpenAL/DirectSound (`.abk`), teclado/gamepad SDL3 e escrita de save.
-- Investigar e resolver o hang intermitente no carregamento de corrida reportado no upstream, usando `codepdbh/nfsmwpc-recompiled` como referência para sincronização de threads, `forced_seeds` e pacing/clock.
+### Concluído
+- `tools/analyze.py` ajustado para aceitar Ghidra `12.2` e criar projeto temporário em `/tmp` (evitando erro do Ghidra com `.t3` no caminho).
+- Análise headless Ghidra 12.2 concluída em `3m51s`: **`25.765 / 25.765`** funções exportadas em `analysis/decompiled/speed.exe.bak/functions.tsv`.
+- Tradução estática e build nativo Linux concluídos (`tools/build.py --regenerate --jobs 16`):
+  - **`36.382 / 36.389`** funções traduzidas (`41.903` entry points, `183` chunks C, `505/506` jump tables decodificadas, `0` falhas de tradução, `0` instruções não modeladas, `0` `table_gaps`, `0` erros de recuperação).
+  - Executável gerado: `build/recomp/SpeedRecomp` / `build/package/SpeedRecomp/SpeedRecomp` (ELF x86_64 dinâmico com `libavformat.so.61`, `libavcodec.so.61`, `libavutil.so.59`).
+- **Primeiro boot probe (`build/phase1-probe.log`, RX 6700 XT / Vulkan 1.4 RADV):**
+  - Swapchain Vulkan `mailbox` `1280x960` a `199.92 Hz`, `core.nfsmw 1.0.0` carregado (120 Hz, widescreen ativo), áudio OpenAL/SDL3 `48000 Hz` stereo + streaming ativos.
+  - `Direct3DCreate9` → Vulkan ativo; `IDI_FILTER_FX`, `IDI_VISUALTREATMENT_FX` (**`ps_3_0`**, 14 constantes vinculadas, 0 não casadas) e `IDI_FE_FX` compilaram e emitiram os draws 1–8 no back buffer.
+  - **Bloqueio encontrado (confirmando a previsão da Fase 2):** ao ler `GLOBAL/GlobalB.lzc` (149 MB) do Redux, o jogo requisitou `184.320.208` B (~176 MB) contíguos no heap guest, mas o maior bloco livre na arena padrão de `384 MB` (`guest_size = 0x18000000`) era `181.550.992` B (~173 MB), causando `out of guest heap` → `INT 03` em `0x004655c7` → `SIGSEGV` em `0x00464535`.
+  - Nota adicional do log: `NISActivity::OnTask hook at 006f58d0 not installed` e `guest pointer unavailable (vtable-mismatch)` no ponteiro DInput8 ainda em sentinela.
+
+### Pendente para encerrar a Fase 1
+- Expandir `guest_size` em `game.toml` (ex.: `0x40000000` = 1 GB) e retestar o boot do Redux até menus/Quick Race/Career.
+- Verificar por que o hook `NISActivity::OnTask` (`0x006f58d0`) não foi instalado nesta análise Ghidra 12.2 (adicionar em `entry_points` se necessário).
+- Incorporar o null-check de `0x00501640` nos patches/overrides nativos.
+- Investigar e resolver eventual hang intermitente no carregamento de corrida reportado no upstream, usando `codepdbh/nfsmwpc-recompiled` como referência para sincronização de threads, `forced_seeds` e pacing/clock.
 
 ### Critério de saída
 - **5/5 execuções consecutivas** entrando nos menus, iniciando Quick Race e Career, sustentando **60/120 FPS** estáveis no Linux com Vulkan + SDL3, áudio funcionando e encerrando com `exit code 0`.

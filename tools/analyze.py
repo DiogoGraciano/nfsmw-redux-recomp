@@ -20,10 +20,11 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / "kit"
-GHIDRA_VERSION = "12.1.3"
+SUPPORTED_GHIDRA_VERSIONS = ("12.1.3", "12.2")
 
 
 def load_game_config():
@@ -35,18 +36,21 @@ def load_game_config():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ghidra-home", type=Path, default=os.environ.get("GHIDRA_HOME"))
+    default_ghidra = os.environ.get("GHIDRA_HOME") or ("/opt/ghidra" if Path("/opt/ghidra").is_dir() else None)
+    parser.add_argument("--ghidra-home", type=Path, default=default_ghidra)
     parser.add_argument("--java-home", type=Path, default=os.environ.get("JAVA_HOME"))
     parser.add_argument("--max-memory", default="8G", help="Ghidra's Java heap (default 8G)")
     args = parser.parse_args()
     if not (KIT / "tools/ExportProgram.java").is_file():
         sys.exit("The kit submodule is missing: run `git submodule update --init`")
     if not args.ghidra_home:
-        sys.exit("Set --ghidra-home or GHIDRA_HOME to the extracted Ghidra %s directory" % GHIDRA_VERSION)
+        sys.exit("Set --ghidra-home or GHIDRA_HOME to an extracted Ghidra (%s) directory" % ", ".join(SUPPORTED_GHIDRA_VERSIONS))
     ghidra = args.ghidra_home.expanduser().resolve()
     properties = ghidra / "Ghidra/application.properties"
-    if not properties.is_file() or "application.version=%s\n" % GHIDRA_VERSION not in properties.read_text(encoding="utf-8"):
-        sys.exit("Use Ghidra %s; set --ghidra-home to its extracted directory" % GHIDRA_VERSION)
+    props_text = properties.read_text(encoding="utf-8") if properties.is_file() else ""
+    ghidra_version = next((v for v in SUPPORTED_GHIDRA_VERSIONS if f"application.version={v}\n" in props_text), None)
+    if not ghidra_version:
+        sys.exit("Use Ghidra %s; set --ghidra-home to its extracted directory" % " or ".join(SUPPORTED_GHIDRA_VERSIONS))
     cfg = load_game_config().load(ROOT)
     exe = cfg["developer_exe_path"]
     if not exe.is_file():
@@ -59,19 +63,18 @@ def main():
         env["JAVA_HOME"] = str(args.java_home.expanduser().resolve())
         env["PATH"] = str(Path(env["JAVA_HOME"]) / "bin") + os.pathsep + env.get("PATH", "")
     env["MAXMEM"] = args.max_memory
-    listings = cfg["listings_path"]            # analysis/decompiled/speed.exe
+    listings = cfg["listings_path"]            # analysis/decompiled/speed.exe.bak
     output = listings.parent                   # analysis/decompiled
-    project = output.parent / "ghidra"
-    project.mkdir(parents=True, exist_ok=True)
     output.mkdir(parents=True, exist_ok=True)
     headless = ghidra / "support" / ("analyzeHeadless.bat" if os.name == "nt" else "analyzeHeadless")
-    command = [
-        str(headless), str(project), cfg["game"]["app_name"],
-        "-import", str(exe), "-deleteProject",
-        "-scriptPath", str(KIT / "tools"),
-        "-postScript", "ExportProgram.java", str(output),
-    ]
-    subprocess.run(command, cwd=ROOT, env=env, check=True)
+    with tempfile.TemporaryDirectory(prefix="ghidra-nfsmw-") as tmp_project:
+        command = [
+            str(headless), tmp_project, cfg["game"]["app_name"],
+            "-import", str(exe), "-deleteProject",
+            "-scriptPath", str(KIT / "tools"),
+            "-postScript", "ExportProgram.java", str(output),
+        ]
+        subprocess.run(command, cwd=ROOT, env=env, check=True)
     index = listings / "functions.tsv"
     if not index.is_file() or len(index.read_text(encoding="utf-8").splitlines()) < 2:
         sys.exit("Ghidra did not export a function index; inspect its output")
@@ -79,7 +82,7 @@ def main():
         "executable_sha256": cfg["game"]["sha256"],
         "annotations_revision": None,
         "ghidra_analysis": "default analyzers",
-        "ghidra_version": GHIDRA_VERSION,
+        "ghidra_version": ghidra_version,
     }, indent=2) + "\n")
     print("Listings ready in %s. Next: tools/build.py --regenerate" % listings)
 

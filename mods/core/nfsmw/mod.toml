@@ -7,7 +7,7 @@ id = "core.nfsmw"
 name = "Most Wanted engine and widescreen"
 version = "1.0.0"
 api = 1
-game = "80774c2e5d619b4f120b48d4462896fd504c263399d203a238769cffde1d253c"
+game = "0c5675a08cd71fd6d31ca87e992a915054bd8b80d268bff0561d7ecc2067e342"
 requires = ["core.hooks >= 1.0.0"]
 affects_simulation = true
 

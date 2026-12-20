@@ -9,7 +9,7 @@ KIT = ROOT / "kit"
 
 # The zero-filled section padding after .rsrc in the pinned speed.exe: mapped,
 # never referenced by the game. Every unidentified hook and global lives here.
-SENTINEL_LOW, SENTINEL_HIGH = 0x00A37700, 0x00A38000
+SENTINEL_LOW, SENTINEL_HIGH = 0x00A1E700, 0x00A1F000
 # Hooks whose addresses were verified in the listings (game.toml says where).
 VERIFIED_HOOKS = {"free_run"}
 
@@ -32,16 +32,16 @@ class NfsmwConfigTests(unittest.TestCase):
 
     def test_identity(self):
         self.assertEqual(self.cfg["game"]["id"], "nfsmw")
-        self.assertEqual(self.cfg["game"]["executable"], "speed.exe")
+        self.assertEqual(self.cfg["game"]["executable"], "speed.exe.bak")
         self.assertEqual(self.cfg["game"]["sha256"],
-                         "80774c2e5d619b4f120b48d4462896fd504c263399d203a238769cffde1d253c")
+                         "0c5675a08cd71fd6d31ca87e992a915054bd8b80d268bff0561d7ecc2067e342")
         self.assertEqual(self.cfg["game"]["entry_point"], 0x007C4040)
         self.assertEqual(self.cfg["game"]["image_base"], 0x00400000)
         self.assertIn('#define RECOMP_APP_NAME "SpeedRecomp"', self.header)
         self.assertIn('#define RECOMP_GUEST_ROOT "C:\\\\Program Files\\\\EA GAMES\\\\Need for Speed Most Wanted"',
                       self.header)
-        self.assertEqual(self.cfg["developer_exe_path"], (ROOT / "original/retail/speed.exe").resolve())
-        self.assertEqual(self.cfg["listings_path"], (ROOT / "analysis/decompiled/speed.exe").resolve())
+        self.assertEqual(self.cfg["developer_exe_path"], (ROOT / "original/retail/speed.exe.bak").resolve())
+        self.assertEqual(self.cfg["listings_path"], (ROOT / "analysis/decompiled/speed.exe.bak").resolve())
 
     def test_every_kit_macro_is_rendered(self):
         for macro in ("RECOMP_HOOK_FRAME_CLOCK_BEGIN", "RECOMP_HOOK_FRAME_CLOCK_WAIT",
@@ -81,14 +81,14 @@ class NfsmwConfigTests(unittest.TestCase):
     def test_mod_and_native_slots_stay_in_the_padding_apart_from_the_seeds(self):
         """native/pacing.c and core.nfsmw share these; nothing seeds them."""
         seeded = {entry["addr"] for entry in self.cfg["translate"]["data_seeds"]}
-        slots = [0x00A37B60, 0x00A37B70, 0x00A37B74] + [0x00A37C00 + 4 * i for i in range(32 * 3)]
+        slots = [0x00A1EB60, 0x00A1EB70, 0x00A1EB74] + [0x00A1EC00 + 4 * i for i in range(32 * 3)]
         for slot in slots:
             self.assertTrue(SENTINEL_LOW <= slot < self.cfg["translate"]["animation_counter"], hex(slot))
             self.assertNotIn(slot, seeded, hex(slot))
         for name in ("mods/core/nfsmw/nfsmw.c", "native/pacing.c"):
             text = (ROOT / name).read_text()
-            for macro, value in (("SLOT_PACING", "0x00a37b60u"), ("STREAM_RING_HEAD", "0x00a37b70u"),
-                                 ("STREAM_RING_TAIL", "0x00a37b74u"), ("STREAM_RING", "0x00a37c00u"),
+            for macro, value in (("SLOT_PACING", "0x00a1eb60u"), ("STREAM_RING_HEAD", "0x00a1eb70u"),
+                                 ("STREAM_RING_TAIL", "0x00a1eb74u"), ("STREAM_RING", "0x00a1ec00u"),
                                  ("STREAM_RING_SIZE", "32u")):
                 self.assertRegex(text, r"#define %s %s\b" % (macro, value), name)
 

@@ -27,7 +27,7 @@ void native_006cf2b0(X86 *c);
 static const uint32_t K_ZERO = 0x00890968u;  /* float 0.0 */
 static const uint32_t K_ONE = 0x0089096cu;   /* float 1.0 */
 static const uint32_t K_HALF = 0x008933d4u;   /* float 0.5 */
-static const uint32_t K_RADIUS = 0x00a3781cu; /* radius scale: game.toml redirects 0x008910c4 here */
+static const uint32_t K_RADIUS = 0x00a1e81cu; /* radius scale: game.toml redirects 0x008910c4 here */
 
 static void selftest(X86 *c);
 

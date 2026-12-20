@@ -2,7 +2,7 @@
 # Wanted (Black Edition, PC) that is not derivable from the binary. Addresses
 # are guest addresses in the pinned executable. Values marked "sentinel" are
 # not identified yet: they point into the zero-filled section padding after
-# .rsrc (0x00a37700-0x00a37fff), which the game never references, so the
+# .rsrc (0x00a1e700-0x00a1efff), which the game never references, so the
 # kit's Populous-shaped hooks compile and never fire. Replace each one with a
 # real address as the bring-up finds it (see docs/analysis.md).
 
@@ -11,13 +11,13 @@ id = "nfsmw"
 name = "Need for Speed: Most Wanted"
 app_name = "SpeedRecomp"
 bundle_id = "dev.recompkit.nfsmw"
-executable = "speed.exe"
-sha256 = "80774c2e5d619b4f120b48d4462896fd504c263399d203a238769cffde1d253c"
+executable = "speed.exe.bak"
+sha256 = "0c5675a08cd71fd6d31ca87e992a915054bd8b80d268bff0561d7ecc2067e342"
 image_base = 0x00400000
 entry_point = 0x007c4040
 guest_root = 'C:\Program Files\EA GAMES\Need for Speed Most Wanted'
 # Where a developer checkout finds the game, relative to the repository root.
-developer_exe = "original/retail/speed.exe"
+developer_exe = "original/retail/speed.exe.bak"
 # 384 MB, the largest arena the web build keeps static. The default 256 MB
 # leaves a 208 MB heap, and coming back to the front end after a race used all
 # of it (211 MB in use): the 4 MB lock copy of the showroom floor's normal-map
@@ -28,12 +28,12 @@ guest_size = 0x18000000
 [translate]
 # Ghidra listing directory holding functions.tsv and functions/*.asm,
 # relative to the repository root. tools/analyze.py exports them.
-listings = "analysis/decompiled/speed.exe"
+listings = "analysis/decompiled/speed.exe.bak"
 # Curated symbols, relative to this directory.
 globals = "globals.toml"
 # The kit's translator wants a visual-phase counter; this game has none that
 # has been audited. Sentinel, and no reads are rewritten.
-animation_counter = 0x00a37f00
+animation_counter = 0x00a1ef00
 # _ftol2 (007c4b80, native/ftol.c) takes ST(0) straight from the caller's
 # cached x87 stack when [translate.speedups] x87_st0_leaves is on.
 st0_leaves = [{ at = 0x007c4b80, recipe = "ftol2" }]
@@ -66,26 +66,26 @@ native = { header = "native/overrides.h", sources = ["native/culling.c", "native
 # The three that set the simulation rate read a slot in the section padding
 # instead, which the core.nfsmw mod fills (mods/core/nfsmw/nfsmw.c).
 operand_redirects = [
-    { at = 0x006612ea, from = 0x008970f0, to = 0x00a37800 },  # FMUL: the real timestep
-    { at = 0x0065c78d, from = 0x008970f0, to = 0x00a37800 },  # FLD: GetDebugRealTime
-    { at = 0x0065c7d7, from = 0x008970f0, to = 0x00a37800 },  # FLD: GetDebugRealTime
+    { at = 0x006612ea, from = 0x008970f0, to = 0x00a1e800 },  # FMUL: the real timestep
+    { at = 0x0065c78d, from = 0x008970f0, to = 0x00a1e800 },  # FLD: GetDebugRealTime
+    { at = 0x0065c7d7, from = 0x008970f0, to = 0x00a1e800 },  # FLD: GetDebugRealTime
     # Widescreen field of view (core.nfsmw fills these per view).
-    { at = 0x006cf566, from = 0x0089096c, to = 0x00a37804 },  # FDIVR 1.0: horizontal scale
-    { at = 0x006cf578, from = 0x008933d4, to = 0x00a37808 },  # FMUL 0.5: vertical half-angle
-    { at = 0x006cf5dc, from = 0x0089096c, to = 0x00a3780c },  # FDIVR 1.0: vertical scale
-    { at = 0x006e46b0, from = 0x0089096c, to = 0x00a37818 },  # shadow camera, horizontal
-    { at = 0x006e4830, from = 0x0089096c, to = 0x00a37818 },  # shadow camera, horizontal
-    { at = 0x006c9653, from = 0x008910c4, to = 0x00a3781c },  # shadow distance multiplier
+    { at = 0x006cf566, from = 0x0089096c, to = 0x00a1e804 },  # FDIVR 1.0: horizontal scale
+    { at = 0x006cf578, from = 0x008933d4, to = 0x00a1e808 },  # FMUL 0.5: vertical half-angle
+    { at = 0x006cf5dc, from = 0x0089096c, to = 0x00a1e80c },  # FDIVR 1.0: vertical scale
+    { at = 0x006e46b0, from = 0x0089096c, to = 0x00a1e818 },  # shadow camera, horizontal
+    { at = 0x006e4830, from = 0x0089096c, to = 0x00a1e818 },  # shadow camera, horizontal
+    { at = 0x006c9653, from = 0x008910c4, to = 0x00a1e81c },  # shadow distance multiplier
 ]
 # What the widescreen fix patched in the code bytes. The slots they read are
 # seeded below and filled by core.nfsmw; see mods/core/nfsmw/nfsmw.c.
 instruction_patches = [
     # Projection: the aspect term is a slot (1.0, or 0.4 for the mirror).
-    { at = 0x006cf4f0, text = "FLD float ptr [0x00a37810]" },
-    { at = 0x006cf4f3, text = "FDIV float ptr [0x00a37814]" },
-    { at = 0x006e4656, text = "FLD float ptr [0x00a37814]" },
+    { at = 0x006cf4f0, text = "FLD float ptr [0x00a1e810]" },
+    { at = 0x006cf4f3, text = "FDIV float ptr [0x00a1e814]" },
+    { at = 0x006e4656, text = "FLD float ptr [0x00a1e814]" },
     { at = 0x006e4668, text = "NOP" },
-    { at = 0x006e47e4, text = "FLD float ptr [0x00a37814]" },
+    { at = 0x006e47e4, text = "FLD float ptr [0x00a1e814]" },
     { at = 0x006e47ec, text = "NOP" },
     # The game's own widescreen HUD layout, always on.
     { at = 0x0057cb82, text = "CMP DL,0x1" },
@@ -101,74 +101,74 @@ instruction_patches = [
     { at = 0x0059a83e, text = "MOV dword ptr [ESP + 0x94],dword ptr [0x00894b40]" },
     { at = 0x005a44c8, text = "MOV dword ptr [ESP + 0x64],dword ptr [0x00894b40]" },
     # Rear-view mirror position.
-    { at = 0x006e70bc, text = "MOV dword ptr [ESP + 0x70],dword ptr [0x00a37824]" },
-    { at = 0x006e70f8, text = "MOV dword ptr [ESP + 0xa0],dword ptr [0x00a37824]" },
-    { at = 0x006e70cc, text = "MOV dword ptr [ESP + 0x80],dword ptr [0x00a37828]" },
-    { at = 0x006e70e2, text = "MOV dword ptr [ESP + 0x90],dword ptr [0x00a37828]" },
+    { at = 0x006e70bc, text = "MOV dword ptr [ESP + 0x70],dword ptr [0x00a1e824]" },
+    { at = 0x006e70f8, text = "MOV dword ptr [ESP + 0xa0],dword ptr [0x00a1e824]" },
+    { at = 0x006e70cc, text = "MOV dword ptr [ESP + 0x80],dword ptr [0x00a1e828]" },
+    { at = 0x006e70e2, text = "MOV dword ptr [ESP + 0x90],dword ptr [0x00a1e828]" },
     # The widescreen splash, its "press Enter" string and the HD logo.
     { at = 0x005a3080, text = "NOP" },
     { at = 0x005a3141, text = "PUSH 0xc4df3ff2" },
     { at = 0x005a30b1, text = "CALL 0x00514cc0" },
     # The cinematic quad's half height and half width (bottom, right, top,
     # left), from slots core.nfsmw sizes so the picture fits the screen.
-    { at = 0x0059a029, text = "PUSH dword ptr [0x00a37b40]" },
-    { at = 0x0059a02e, text = "PUSH dword ptr [0x00a37b44]" },
-    { at = 0x0059a033, text = "PUSH dword ptr [0x00a37b48]" },
-    { at = 0x0059a038, text = "PUSH dword ptr [0x00a37b4c]" },
+    { at = 0x0059a029, text = "PUSH dword ptr [0x00a1eb40]" },
+    { at = 0x0059a02e, text = "PUSH dword ptr [0x00a1eb44]" },
+    { at = 0x0059a033, text = "PUSH dword ptr [0x00a1eb48]" },
+    { at = 0x0059a038, text = "PUSH dword ptr [0x00a1eb4c]" },
     # The resolution option's tables (supported, refresh rate, label hash)
     # and its wrap-around move to slots core.nfsmw fills with a longer list.
-    { at = 0x0050f99c, text = "MOV EAX,dword ptr [0x00a37830]" },
-    { at = 0x0050f9a8, text = "CMP EAX,dword ptr [0x00a37834]" },
-    { at = 0x0050f9af, text = "MOV EBX,dword ptr [EAX*0x4 + 0xa37840]" },
-    { at = 0x006c1959, text = "MOV ECX,dword ptr [EAX*0x4 + 0xa37840]" },
-    { at = 0x006c1970, text = "MOV ECX,dword ptr [EAX*0x4 + 0xa37840]" },
-    { at = 0x006db1b4, text = "MOV EAX,dword ptr [EDX*0x4 + 0xa37940]" },
-    { at = 0x006db21b, text = "MOV ECX,dword ptr [EDI*0x4 + 0xa37940]" },
-    { at = 0x006db2ec, text = "MOV EAX,dword ptr [EDX*0x4 + 0xa37940]" },
-    { at = 0x006e6bc4, text = "MOV EBP,dword ptr [ECX*0x4 + 0xa37940]" },
-    { at = 0x006e72a7, text = "MOV EAX,dword ptr [EDX*0x4 + 0xa37940]" },
-    { at = 0x0051b7e2, text = "MOV EAX,dword ptr [ECX*0x4 + 0xa37a40]" },
+    { at = 0x0050f99c, text = "MOV EAX,dword ptr [0x00a1e830]" },
+    { at = 0x0050f9a8, text = "CMP EAX,dword ptr [0x00a1e834]" },
+    { at = 0x0050f9af, text = "MOV EBX,dword ptr [EAX*0x4 + 0xa1e840]" },
+    { at = 0x006c1959, text = "MOV ECX,dword ptr [EAX*0x4 + 0xa1e840]" },
+    { at = 0x006c1970, text = "MOV ECX,dword ptr [EAX*0x4 + 0xa1e840]" },
+    { at = 0x006db1b4, text = "MOV EAX,dword ptr [EDX*0x4 + 0xa1e940]" },
+    { at = 0x006db21b, text = "MOV ECX,dword ptr [EDI*0x4 + 0xa1e940]" },
+    { at = 0x006db2ec, text = "MOV EAX,dword ptr [EDX*0x4 + 0xa1e940]" },
+    { at = 0x006e6bc4, text = "MOV EBP,dword ptr [ECX*0x4 + 0xa1e940]" },
+    { at = 0x006e72a7, text = "MOV EAX,dword ptr [EDX*0x4 + 0xa1e940]" },
+    { at = 0x0051b7e2, text = "MOV EAX,dword ptr [ECX*0x4 + 0xa1ea40]" },
     { at = 0x0051b7e4, text = "CMP ECX,0x3f" },
     { at = 0x0051b7e9, text = "JMP 0x0051b818" },
     # The registry keeps the size packed (core.nfsmw), not the list index.
-    { at = 0x006c1e24, text = "PUSH 0xa37838" },
-    { at = 0x006c20a0, text = "PUSH 0xa37838" },
+    { at = 0x006c1e24, text = "PUSH 0xa1e838" },
+    { at = 0x006c20a0, text = "PUSH 0xa1e838" },
 ]
 data_seeds = [
     # The redirected camera slots hold the originals' values when core.nfsmw's
     # widescreen is off (or the mod is absent). The loader's redirect copies
-    # are eight bytes wide and overlap these four-byte slots (0x00a37818's
-    # copy lands on 0x00a3781c), and seeds are applied after them. Values read
+    # are eight bytes wide and overlap these four-byte slots (0x00a1e818's
+    # copy lands on 0x00a1e81c), and seeds are applied after them. Values read
     # from speed.exe: 0x0089096c 1.0, 0x008933d4 0.5, 0x008910c4 0x3f8ccccd.
-    { addr = 0x00a37804, float = 1.0 },
-    { addr = 0x00a37808, float = 0.5 },
-    { addr = 0x00a3780c, float = 1.0 },
-    { addr = 0x00a37818, float = 1.0 },
-    { addr = 0x00a3781c, value = 0x3f8ccccd },  # float32 1.1
-    { addr = 0x00a37810, float = 1.0 },
-    { addr = 0x00a37814, float = 1.0 },
-    { addr = 0x00a37824, float = 450.0 },
-    { addr = 0x00a37828, float = 190.0 },
+    { addr = 0x00a1e804, float = 1.0 },
+    { addr = 0x00a1e808, float = 0.5 },
+    { addr = 0x00a1e80c, float = 1.0 },
+    { addr = 0x00a1e818, float = 1.0 },
+    { addr = 0x00a1e81c, value = 0x3f8ccccd },  # float32 1.1
+    { addr = 0x00a1e810, float = 1.0 },
+    { addr = 0x00a1e814, float = 1.0 },
+    { addr = 0x00a1e824, float = 450.0 },
+    { addr = 0x00a1e828, float = 190.0 },
     # The cinematic quad as the original draws it (4:3).
-    { addr = 0x00a37b40, float = 0.5 },
-    { addr = 0x00a37b44, float = 0.5 },
-    { addr = 0x00a37b48, float = -0.5 },
-    { addr = 0x00a37b4c, float = -0.5 },
+    { addr = 0x00a1eb40, float = 0.5 },
+    { addr = 0x00a1eb44, float = 0.5 },
+    { addr = 0x00a1eb48, float = -0.5 },
+    { addr = 0x00a1eb4c, float = -0.5 },
     # The original six resolutions, for a run without core.nfsmw.
-    { addr = 0x00a37830, value = 5 },
-    { addr = 0x00a37834, value = 6 },
-    { addr = 0x00a37840, value = 1 },
-    { addr = 0x00a37844, value = 1 },
-    { addr = 0x00a37848, value = 1 },
-    { addr = 0x00a3784c, value = 1 },
-    { addr = 0x00a37850, value = 1 },
-    { addr = 0x00a37854, value = 1 },
-    { addr = 0x00a37a40, value = 0xdccbd59e },
-    { addr = 0x00a37a44, value = 0x6d6bb416 },
-    { addr = 0x00a37a48, value = 0xa7470774 },
-    { addr = 0x00a37a4c, value = 0x4ef21b32 },
-    { addr = 0x00a37a50, value = 0x2d31055a },
-    { addr = 0x00a37a54, value = 0x76667b12 },
+    { addr = 0x00a1e830, value = 5 },
+    { addr = 0x00a1e834, value = 6 },
+    { addr = 0x00a1e840, value = 1 },
+    { addr = 0x00a1e844, value = 1 },
+    { addr = 0x00a1e848, value = 1 },
+    { addr = 0x00a1e84c, value = 1 },
+    { addr = 0x00a1e850, value = 1 },
+    { addr = 0x00a1e854, value = 1 },
+    { addr = 0x00a1ea40, value = 0xdccbd59e },
+    { addr = 0x00a1ea44, value = 0x6d6bb416 },
+    { addr = 0x00a1ea48, value = 0xa7470774 },
+    { addr = 0x00a1ea4c, value = 0x4ef21b32 },
+    { addr = 0x00a1ea50, value = 0x2d31055a },
+    { addr = 0x00a1ea54, value = 0x76667b12 },
 ]
 entry_points = [
     # 00439cd0 -> 00439bb0 calls this method during race setup. The old
@@ -898,21 +898,21 @@ devirt = true
 [hooks]
 # runtime/kernel32.cpp native_frame_clock: GetTickCount return addresses of
 # the draw-loop waits. Not identified; sentinels (never a return address).
-frame_clock_begin = 0x00a37f10
-frame_clock_wait = 0x00a37f14
-frame_clock_wait_clamp = 0x00a37f18
-frame_clock_clamp_deadline = 0x00a37f20
-frame_clock_wait_deadline = 0x00a37f24
+frame_clock_begin = 0x00a1ef10
+frame_clock_wait = 0x00a1ef14
+frame_clock_wait_clamp = 0x00a1ef18
+frame_clock_clamp_deadline = 0x00a1ef20
+frame_clock_wait_deadline = 0x00a1ef24
 # dx/ddraw.cpp: mouse-pointer surface globals. This game draws with Direct3D 9
 # and never creates DirectDraw surfaces; sentinels.
-cursor_surface_ptrs = [0x00a37f30, 0x00a37f34]
+cursor_surface_ptrs = [0x00a1ef30, 0x00a1ef34]
 # host/input_gate.cpp: the game's mouse device object and its vtable.
 # Not identified (the game uses DirectInput8Create); sentinels.
-mouse_vtable = 0x00a37f40
-mouse_device_ptr = 0x00a37f44
-mouse_device_right = 0x00a37f48
+mouse_vtable = 0x00a1ef40
+mouse_device_ptr = 0x00a1ef44
+mouse_device_right = 0x00a1ef48
 # host/smoke_main.cpp: the camera record the smoke script inspects. Sentinel.
-camera = 0x00a37f50
+camera = 0x00a1ef50
 # mods/game_view.cpp: Populous's seven sprite routines. This game has none.
 sprites = []
 # runtime/win32.h free run is not used. 007ec1d3 is the start routine of every

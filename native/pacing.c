@@ -57,10 +57,10 @@ void native_006e7220(X86 *c);
 #define MAIN_PRESENT_RET 0x0064a7f3u /* the main loop's call of 006e7220 */
 #define IAT_SLEEPEX 0x008902c4u     /* THREAD_yield's CALL [0x008902c4] */
 #define SLEEPEX_RET 0x007ec2a6u     /* ... and its return site */
-#define SLOT_PACING 0x00a37b60u     /* written by core.nfsmw */
-#define STREAM_RING_HEAD 0x00a37b70u
-#define STREAM_RING_TAIL 0x00a37b74u
-#define STREAM_RING 0x00a37c00u     /* 32 x {name address, offset, length} */
+#define SLOT_PACING 0x00a1eb60u     /* written by core.nfsmw */
+#define STREAM_RING_HEAD 0x00a1eb70u
+#define STREAM_RING_TAIL 0x00a1eb74u
+#define STREAM_RING 0x00a1ec00u     /* 32 x {name address, offset, length} */
 #define STREAM_RING_SIZE 32u
 
 /* ---- switches ------------------------------------------------------------ */
