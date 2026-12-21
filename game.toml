@@ -64,7 +64,7 @@ volatile_reads = []
 # (2026-09-17, docs/analysis.md).
 # Native replacements for the renderer's hottest x87 routines and the CRT's
 # float-to-integer cast, and the frame pacing around Present (native/).
-native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_config.c", "native/redux_fixes.c", "native/redux_extra_options.c", "native/redux_visuals.c", "native/redux_textures.c"] }
+native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_config.c", "native/redux_fixes.c", "native/redux_unlimiter.c", "native/redux_race_fixes.c", "native/redux_extra_options.c", "native/redux_visuals.c", "native/redux_textures.c"] }
 # The engine's frame time, 1/60, is one pooled .rdata float with 17 readers.
 # The three that set the simulation rate read a slot in the section padding
 # instead, which the core.nfsmw mod fills (mods/core/nfsmw/nfsmw.c).
@@ -189,6 +189,48 @@ instruction_patches = [
     # NFSMW_XenonEffects: expanded effect/particle pool allocations (0x400 -> 0x408).
     { at = 0x0075e6fb, text = "PUSH 0x408" },
     { at = 0x0075e765, text = "PUSH 0x408" },
+    # NFSMWExtraOptions: ShowSpecialVinyls (expand vinyl categories 0x402..0x409 -> 0x40a).
+    { at = 0x007a5822, text = "CMP EAX,0x40a" },
+    { at = 0x007afe8f, text = "CMP EAX,0x40a" },
+    { at = 0x007b600b, text = "CMP EAX,0x40a" },
+    { at = 0x007b7435, text = "CMP EAX,0x40a" },
+    { at = 0x007b75a1, text = "CMP EAX,0x40a" },
+    { at = 0x007baec2, text = "CMP EAX,0x40a" },
+    { at = 0x007baf0e, text = "CMP ESI,0x40a" },
+    { at = 0x007bca3b, text = "CMP EAX,0x40a" },
+    { at = 0x007c0ae6, text = "CMP EAX,0x40a" },
+    # NFSMWExtraOptions: PurchasedCarLimit (FUN_007c1770, SLOT_CAR_LIMIT = 0x00a1edc4).
+    { at = 0x007c1a75, text = "CMP EAX,dword ptr [0x00a1edc4]" },
+    # NFSMWExtraOptions: HeatLevelOverride max (SLOT_MAX_HEAT = 0x00a1edc0).
+    { at = 0x00435077, text = "FCOMP float ptr [0x00a1edc0]" },
+    { at = 0x00435084, text = "MOV dword ptr [ESP + 0xc],dword ptr [0x00a1edc0]" },
+    { at = 0x007a5b01, text = "FCOM float ptr [0x00a1edc0]" },
+    { at = 0x007a5b10, text = "FLD float ptr [0x00a1edc0]" },
+    # NFSMWExtraOptions: ForceBlackEdition, AllowLongerProfileNames, WorldMap/SkipTrackAnywhere.
+    { at = 0x005994e6, text = "MOV AL,0x1" },
+    { at = 0x005a38aa, text = "NOP" },
+    { at = 0x0052756f, text = "PUSH 0xf" },
+    { at = 0x00563a78, text = "CMP EAX,0x10" },
+    { at = 0x0075d2b4, text = "CMP EDX,0x10" },
+    { at = 0x0057bf01, text = "JMP 0x0057bf17" },
+    { at = 0x0057bf19, text = "JMP 0x0057bf2f" },
+    { at = 0x0057bf5f, text = "JMP 0x0057bf72" },
+    { at = 0x0057bf7c, text = "JMP 0x0057bf8f" },
+    { at = 0x00576a8d, text = "JMP 0x00576ab5" },
+    # NFSMWExtraOptions: ShowPercentOn1LapRaces, ShowSpecialVinyls, UnfreezeKO, NoRevLimiter, fixes.
+    { at = 0x005170cf, text = "NOP" },
+    { at = 0x0057c934, text = "NOP" },
+    { at = 0x005fd1b9, text = "NOP" },
+    { at = 0x006982c5, text = "MOV CL,0x0" },
+    { at = 0x00595ddd, text = "NOP" },
+    { at = 0x00595de2, text = "NOP" },
+    { at = 0x00595de7, text = "NOP" },
+    { at = 0x00595dec, text = "NOP" },
+    { at = 0x00666eb3, text = "JMP 0x00666ebc" },
+    # NFSMWUnlimiter: MyCarsBackroom.
+    { at = 0x007b123d, text = "NOP" },
+    { at = 0x007b92dc, text = "NOP" },
+    { at = 0x007bc28c, text = "NOP" },
 ]
 data_seeds = [
     # The redirected camera slots hold the originals' values when core.nfsmw's
@@ -245,6 +287,10 @@ data_seeds = [
     { addr = 0x00a1edb4, value = 512 },         # SLOT_REFL_MIRROR_W
     { addr = 0x00a1edb8, value = 256 },         # SLOT_REFL_MIRROR_H
     { addr = 0x00a1edbc, value = 10 },          # SLOT_DEADZONE_PCT
+    { addr = 0x00a1edc0, float = 10.0 },        # SLOT_MAX_HEAT
+    { addr = 0x00a1edc4, value = 25 },          # SLOT_CAR_LIMIT (PurchasedCarLimit)
+    { addr = 0x00a1edc8, float = 1.0 },         # SLOT_MIN_HEAT
+    { addr = 0x00a1edcc, value = 3 },           # SLOT_EO_FLAGS (bit0=heat_override, bit1=rumble)
 ]
 entry_points = [
     # NISActivity::OnTask (hooked by core.nfsmw; Ghidra 12.2 left it as a block).

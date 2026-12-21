@@ -299,6 +299,13 @@ void redux_visuals_apply_startup(void) {
             chosen_shadow_res(), redux_rd_f32(SLOT_MOTION_BLUR_AMT), hd_on, rd32(SLOT_REFL_ROAD_W),
             rd32(SLOT_REFL_ROAD_H), rd32(SLOT_REFL_VEH_RES), rd32(REFL_MIRROR_W),
             rd32(REFL_MIRROR_H), fe_on, redux_rd_f32(GFX_UNDERCAR_SHADOW));
+    fprintf(stderr,
+            "[redux] XenonEffects config: Contrails=%d NIS=%d UseD3DTex=%d Speed=%.1f "
+            "FPS=%.0f/%.0f Intensity=%.2f..%.2f Sparks=%.2f MaxParticles=%d ListSize=%d\n",
+            cfg->xenon_contrails, cfg->xenon_nis_contrails, cfg->xenon_use_d3d_tex,
+            cfg->xenon_contrail_speed, cfg->xenon_contrail_target_fps, cfg->xenon_spark_target_fps,
+            cfg->xenon_contrail_min_intensity, cfg->xenon_contrail_max_intensity,
+            cfg->xenon_spark_intensity, cfg->xenon_max_particles, cfg->xenon_effect_list_size);
 }
 
 void redux_visuals_frame_tick(X86 *c) {

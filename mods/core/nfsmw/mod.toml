@@ -35,3 +35,5 @@ xenon_effects = { type = "bool", default = true, label = "Xenon effects (contrai
 time_of_day = { type = "int", default = -1, min = -1, max = 100, label = "Time of day override (-1 game, 0..100)" }
 gamepad_icons = { type = "int", default = 1, min = 0, max = 2, label = "Gamepad icons (0 off, 1 Xbox, 2 PlayStation)" }
 stick_deadzone = { type = "int", default = 10, min = 0, max = 50, label = "Left stick deadzone (%)" }
+redux_max_heat = { type = "int", default = 10, min = 5, max = 10, label = "Max pursuit heat level (5..10)" }
+redux_rumble = { type = "bool", default = true, label = "Gamepad rumble / force feedback" }

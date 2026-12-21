@@ -175,6 +175,11 @@ POP_MOD_DECLARE_ABI();
 #define SLOT_TIME_OF_DAY            0x00a1ed94u
 #define SLOT_GAMEPAD_ICONS          0x00a1ed98u
 #define SLOT_DEADZONE_PCT           0x00a1edbcu
+#define SLOT_MAX_HEAT               0x00a1edc0u
+#define SLOT_EO_FLAGS               0x00a1edccu
+#define REDUX_EO_FLAG_HEAT_OVERRIDE (1u << 0)
+#define REDUX_EO_FLAG_RUMBLE        (1u << 1)
+#define REDUX_EO_FLAG_MOD_OVERRIDE  (1u << 2)
 #define REDUX_FLAG_HD_REFLECTIONS   (1u << 0)
 #define REDUX_FLAG_FE_SHADOWS       (1u << 1)
 #define REDUX_FLAG_HD_TEXTURES      (1u << 2)
@@ -496,6 +501,18 @@ static void sync_redux_settings(void) {
     if (dz > 50)
         dz = 50;
     g_api->guest_write_u32(g_api, SLOT_DEADZONE_PCT, (uint32_t)dz);
+
+    int64_t max_heat = setting("redux_max_heat", 10);
+    if (max_heat < 5)
+        max_heat = 5;
+    if (max_heat > 10)
+        max_heat = 10;
+    put_float(SLOT_MAX_HEAT, (float)max_heat);
+
+    uint32_t eo_flags = REDUX_EO_FLAG_MOD_OVERRIDE | REDUX_EO_FLAG_HEAT_OVERRIDE;
+    if (setting("redux_rumble", 1))
+        eo_flags |= REDUX_EO_FLAG_RUMBLE;
+    g_api->guest_write_u32(g_api, SLOT_EO_FLAGS, eo_flags);
 }
 
 static void resolution(const PopModApi *api, pop_cpu_v1 *cpu, PopHookInvocation *inv, void *user) {

@@ -38,26 +38,8 @@ static int is_vanilla_streaming_pack(const char *name) {
     return 0;
 }
 
-static int host_file_exists(const char *rel_win_path) {
-    const char *base = recomp_game_dir();
-    if (!base || !base[0])
-        return 0;
-    char rel[256], full[1280];
-    size_t i = 0;
-    for (; i + 1u < sizeof rel && rel_win_path[i]; ++i)
-        rel[i] = rel_win_path[i] == '\\' ? '/' : rel_win_path[i];
-    rel[i] = '\0';
-    if (!redux_path_join(full, sizeof full, base, rel))
-        return 0;
-    FILE *f = fopen(full, "rb");
-    if (!f)
-        return 0;
-    fclose(f);
-    return 1;
-}
-
 static void try_load_extra_tpk(X86 *c, const char *win_path, const char *label) {
-    if (!host_file_exists(win_path))
+    if (!redux_host_file_exists(win_path))
         return;
     redux_call_cdecl4(c, FN_LOAD_STREAM_TEX, STREAM_PACKS_RET, win_path);
     fprintf(stderr, "[redux] %s: registered %s\n", label, win_path);
@@ -142,10 +124,18 @@ void native_00503380(X86 *c) {
                     tex_loaded, geo_loaded);
         }
 
+        redux_unlimiter_apply_startup();
+        redux_race_fixes_apply_startup();
         redux_extra_options_apply_startup();
         redux_visuals_apply_startup();
         if (redux_flag_enabled(REDUX_FLAG_HD_TEXTURES, 1))
             redux_textures_init();
+
+        if (redux_host_file_exists("CARS\\BRAKES\\GEOMETRY.BIN")) {
+            redux_call_cdecl4(c, FN_LOAD_STREAM_SOLID, STREAM_PACKS_RET,
+                              "CARS\\BRAKES\\GEOMETRY.BIN");
+            fprintf(stderr, "[redux] Unlimiter: registered CARS\\BRAKES\\GEOMETRY.BIN\n");
+        }
 
         if (redux_flag_enabled(REDUX_FLAG_XENON_EFFECTS, cfg->xenon_contrails))
             try_load_extra_tpk(c, "GLOBAL\\XenonEffects.tpk", "XenonEffects");
@@ -154,12 +144,12 @@ void native_00503380(X86 *c) {
         int icons = (flags & REDUX_FLAG_MOD_OVERRIDE) ? (int)rd32(SLOT_GAMEPAD_ICONS)
                                                       : cfg->wsf_improve_gamepad;
         if (icons == 1) {
-            if (host_file_exists("scripts\\buttons-xbox.tpk"))
+            if (redux_host_file_exists("scripts\\buttons-xbox.tpk"))
                 try_load_extra_tpk(c, "scripts\\buttons-xbox.tpk", "GamepadIcons");
             else
                 try_load_extra_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");
         } else if (icons == 2) {
-            if (host_file_exists("scripts\\buttons-playstation.tpk"))
+            if (redux_host_file_exists("scripts\\buttons-playstation.tpk"))
                 try_load_extra_tpk(c, "scripts\\buttons-playstation.tpk", "GamepadIcons");
             else
                 try_load_extra_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");

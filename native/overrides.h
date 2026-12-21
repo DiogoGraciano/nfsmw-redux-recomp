@@ -31,5 +31,14 @@
 #define FN_006c6cc0 native_006c6cc0 /* RetouchGraphics v9 diffuse texture bind */
 #define FN_006c6d10 native_006c6d10 /* RetouchGraphics v9 multi-slot texture bind */
 #define FN_006d6cf0 native_006d6cf0 /* NextGenShaderValues + GenericTextures + frame ticks */
+#define FN_00581790 native_00581790 /* Unlimiter: ManufacturerHook */
+#define FN_0075c6c0 native_0075c6c0 /* Unlimiter: ReplacementModel fallback */
+#define FN_007a6490 native_007a6490 /* Unlimiter: RimBrands hash lookup */
+#define FN_0058a9f0 native_0058a9f0 /* Unlimiter: BonusCarsHook */
+#define FN_00751540 native_00751540 /* Unlimiter: RandomPartsHook guard */
+#define FN_00756e90 native_00756e90 /* Unlimiter: AddOnCopsDamageFix guard */
+#define FN_0058fea0 native_0058fea0 /* RaceFixes: QuickRaceModeSelectMenuHook */
+#define FN_0056e090 native_0056e090 /* RaceFixes: extra mode icon hashes */
+#define FN_0056e010 native_0056e010 /* RaceFixes: extra mode label hashes */
 
 #endif

@@ -29,8 +29,16 @@
 #define SLOT_REFL_MIRROR_W   0x00a1edb4u /* u32: rearview mirror width */
 #define SLOT_REFL_MIRROR_H   0x00a1edb8u /* u32: rearview mirror height */
 #define SLOT_DEADZONE_PCT    0x00a1edbcu /* u32: left stick deadzone % (0..50) */
+#define SLOT_MAX_HEAT        0x00a1edc0u /* f32: HeatLevelOverride max (5.0..10.0) */
+#define SLOT_CAR_LIMIT       0x00a1edc4u /* u32: PurchasedCarLimit (default 25) */
+#define SLOT_MIN_HEAT        0x00a1edc8u /* f32: HeatLevelOverride min (1.0..10.0) */
+#define SLOT_EO_FLAGS        0x00a1edccu /* u32: EO runtime flags synced with core.nfsmw */
 #define SLOT_STR_SCRATCH     0x00a1ee00u /* 128-byte guest string scratch */
 #define SLOT_VEC_SCRATCH     0x00a1ee80u /* 16-byte guest D3DXVECTOR4 scratch */
+
+#define REDUX_EO_FLAG_HEAT_OVERRIDE (1u << 0)
+#define REDUX_EO_FLAG_RUMBLE        (1u << 1)
+#define REDUX_EO_FLAG_MOD_OVERRIDE  (1u << 2)
 
 #define REDUX_FLAG_HD_REFLECTIONS   (1u << 0)
 #define REDUX_FLAG_FE_SHADOWS       (1u << 1)
@@ -60,6 +68,7 @@
 extern const char *recomp_game_dir(void);
 extern int recomp_host_key_down(uint32_t vk);
 extern void host_pad_set_deadzone(float dz);
+extern void host_pad_set_rumble_enabled(int enabled);
 extern uint32_t d3d9_create_host_texture_2d(uint32_t dev_guest_ptr, uint32_t width,
                                             uint32_t height, uint32_t levels, uint32_t d3dfmt,
                                             const uint8_t *const *mip_bytes,
@@ -73,6 +82,37 @@ extern void d3d9_release_host_texture(uint32_t tex_guest_ptr);
 #define REDUX_MAX_BONUS_CARS 64
 #define REDUX_MAX_FNG_FIXES  32
 #define REDUX_MAX_RIM_BRANDS 64
+#define REDUX_MAX_CAR_INIS   192
+#define REDUX_RF_MODE_COUNT  9
+
+typedef struct {
+    int show_in_menu;
+    int cop_density;
+    int num_opponents;
+    int traffic_level;
+    int starting_pursuit_cond;
+} ReduxRaceModeCfg;
+
+typedef struct {
+    char car_name[32];
+    int valid;
+    int force_lod_a;
+    int engine_type;
+    int body_kits;
+    int spoilers;
+    int rims;
+    int hoods;
+    int roof_scoops;
+    int interior;
+    int roof;
+    int brakes;
+    int headlights;
+    int taillights;
+    int mirrors;
+    int attachments;
+    int random_force_level;
+    int custom_random_parts;
+} ReduxCarIni;
 
 typedef struct {
     int id;
@@ -200,9 +240,14 @@ typedef struct {
     int fe_restore_shadows;
 
     /* NFSMW_XenonEffects.ini */
+    int xenon_use_d3d_tex;
     int xenon_contrails;
     int xenon_nis_contrails;
+    int xenon_pass_shadow_map;
+    int xenon_use_cg_style;
     float xenon_contrail_speed;
+    float xenon_contrail_target_fps;
+    float xenon_spark_target_fps;
     float xenon_contrail_min_intensity;
     float xenon_contrail_max_intensity;
     float xenon_spark_intensity;
@@ -242,14 +287,38 @@ typedef struct {
     float eo_rain_crossing;
     float eo_rain_speed;
     float eo_rain_gravity;
+    float eo_game_speed;
+    int eo_nos_trail_repeat;
+    int eo_show_pursuit_cops;
+    int eo_show_non_pursuit_cops;
+    float eo_speeding_limit;
+    float eo_excessive_speeding_limit;
+    float eo_reckless_driving_limit;
+    int eo_always_rain;
+    int eo_skip_movies;
+    int eo_skip_niss;
+    int eo_enable_sound;
+    int eo_enable_music;
+    int eo_force_max_fsaa;
+    int eo_allow_longer_profile_names;
+    int eo_world_map_anywhere;
+    int eo_skip_track_anywhere;
+    int eo_show_percent_1lap;
+    int eo_unfreeze_ko;
+    int eo_busted_nis_fix;
+    int eo_immobile_collisions_fix;
 
     /* NFSMWRaceFixesSettings.ini */
     int rf_mode_select_hook;
     int rf_track_options_hook;
     int rf_challenge_series_fixes;
     int rf_lan_fixes;
+    int rf_min_pursuit_cond;
+    int rf_max_pursuit_cond;
+    ReduxRaceModeCfg rf_modes[REDUX_RF_MODE_COUNT];
 
     /* UnlimiterData counts and tables */
+    ReduxCarIni general_car_ini;
     int manuf_count;
     ReduxManufEntry manufs[REDUX_MAX_MANUF];
     int cop_str_count;
@@ -273,6 +342,8 @@ const ReduxConfig *redux_config_get(void);
 void redux_config_reload(void);
 int redux_flag_enabled(uint32_t bit, int ini_default);
 int redux_path_join(char *out, size_t out_sz, const char *base, const char *rel);
+int redux_host_file_exists(const char *rel_win_path);
+const ReduxCarIni *redux_get_car_ini(const char *car_name);
 
 /* Pure C11 string/memory/hash helpers */
 int redux_ieq(const char *a, const char *b);
@@ -295,6 +366,8 @@ void redux_fx_set_vec4(X86 *c, uint32_t fx, uint32_t handle, const float v[4]);
 void redux_fx_set_texture(X86 *c, uint32_t fx, uint32_t handle, uint32_t tex_guest_ptr);
 
 /* Subsystem entry points wired from redux_fixes.c / redux_textures.c */
+void redux_unlimiter_apply_startup(void);
+void redux_race_fixes_apply_startup(void);
 void redux_extra_options_apply_startup(void);
 void redux_extra_options_tick(X86 *c);
 void redux_visuals_apply_startup(void);

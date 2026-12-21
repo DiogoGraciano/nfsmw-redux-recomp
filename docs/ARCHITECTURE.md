@@ -44,15 +44,15 @@ flowchart TD
 
     subgraph L2["Camada 2: Runtime Win32 / DirectX (recomp-kit)"]
         WIN32["KERNEL32 (157) / USER32 (41) / ADVAPI32 / SHFOLDER"]
-        AUDIO["DSOUND / WINMM -> OpenAL + interpretador .abk"]
-        INPUT["DINPUT8 -> SDL3 Gamepad / Keyboard API"]
+        AUDIO["DSOUND / WINMM -> OpenAL + interpretador .abk (recomp_run_thunk_quiet)"]
+        INPUT["DINPUT8 -> SDL3 Gamepad / Keyboard + Force Feedback (IDirectInputEffect)"]
         D3D9["Shims d3d9 / d3dx9_26 + D3DX Effects (.fx)"]
         VFS["VFS case-insensitive sobre /mnt/Dados-SSD/Games/NFSMW-Redux"]
     end
 
     subgraph L3["Camada 3: Hooks e Mods Nativos (native/ + mods/core/nfsmw/ + game.toml)"]
-        CORE["Core & Limits:\nredux_config.{h,c} (14 INIs + UnlimiterData),\nredux_fixes.c (Unlimiter 160 carros, SpeedReflect,\nHDContentSupport, XenonEffects, botões Xbox/PS,\nnull-check 0x00501640)"]
-        QOL["QoL / Input / HUD:\nmods/core/nfsmw (WidescreenFix, 120 Hz, F10 Redux),\nredux_extra_options.c (ExtraOptions),\nSDL3 Gamepad deadzone (vpad)"]
+        CORE["Core & Limits:\nredux_config.{h,c} (15 INIs + UnlimiterData, resolver CI Linux),\nredux_fixes.c (SpeedReflect, HDContentSupport, XenonEffects,\nCARS\\BRAKES\\GEOMETRY.BIN, botões Xbox/PS, null-check 0x00501640),\nredux_unlimiter.c (Manufs, ReplacementModel, ForceLODA,\nRimBrands, BonusCars, CopsDamageFix, ForceStockAI),\nredux_race_fixes.c (ModeSelect, ícones/labels, 9 modos)"]
+        QOL["QoL / Input / HUD:\nmods/core/nfsmw (WidescreenFix, 120 Hz, 12 opções F10 Redux),\nredux_extra_options.c (ExtraOptions, CarLimit=25, Heat 1..10,\nShowSpecialVinyls, 9 hotkeys), SDL3 deadzone + FFB rumble"]
         VIS["Visual / Graphics:\nredux_visuals.c (NFSMWGraphics, Bloom 2x,\nMotionBlur, HDReflections, FEShadows, 4096² Shadow),\nredux_textures.c (Retouch Graphics v9 DDS/PNG,\nGenericTextures, NextGenShaderValues, TimeOfDay)"]
     end
 

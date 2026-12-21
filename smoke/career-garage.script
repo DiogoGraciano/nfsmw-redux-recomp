@@ -1,0 +1,98 @@
+# career-garage.script - verify My Cars (add-on car browsing, ManufacturerHook,
+# ReplacementModel, CARS\BRAKES\GEOMETRY.BIN, MyCarsBackroom) and Career entry.
+wait 20000
+dump intro
+key RETURN down
+wait 200
+key RETURN up
+wait 12000
+dump title
+key RETURN down
+wait 200
+key RETURN up
+wait 8000
+dump alias-question
+key RETURN down
+wait 200
+key RETURN up
+wait 8000
+dump main-menu
+# Main menu order: Career (0) -> Challenge Series (1) -> Quick Race (2) -> My Cars (3).
+key RIGHT down
+wait 200
+key RIGHT up
+wait 1500
+key RIGHT down
+wait 200
+key RIGHT up
+wait 1500
+key RIGHT down
+wait 200
+key RIGHT up
+wait 2000
+dump menu-my-cars
+key RETURN down
+wait 200
+key RETURN up
+wait 8000
+dump my-cars-1
+# Enter "Add New Car" showroom to browse the Redux cars & exercise ManufacturerHook.
+key RETURN down
+wait 200
+key RETURN up
+wait 6000
+dump my-cars-showroom-1
+key RIGHT down
+wait 200
+key RIGHT up
+wait 4000
+dump my-cars-2
+key RIGHT down
+wait 200
+key RIGHT up
+wait 4000
+dump my-cars-3
+key RIGHT down
+wait 200
+key RIGHT up
+wait 4000
+dump my-cars-4
+key LEFT down
+wait 200
+key LEFT up
+wait 3000
+dump my-cars-back
+# Back out of showroom and My Cars to main menu, then enter Career (3x LEFT).
+key ESCAPE down
+wait 200
+key ESCAPE up
+wait 3000
+key ESCAPE down
+wait 200
+key ESCAPE up
+wait 4000
+dump back-to-menu
+key LEFT down
+wait 200
+key LEFT up
+wait 1500
+key LEFT down
+wait 200
+key LEFT up
+wait 1500
+key LEFT down
+wait 200
+key LEFT up
+wait 2000
+dump menu-career
+key RETURN down
+wait 200
+key RETURN up
+wait 8000
+dump career-1
+key RETURN down
+wait 200
+key RETURN up
+wait 8000
+dump career-2
+quit

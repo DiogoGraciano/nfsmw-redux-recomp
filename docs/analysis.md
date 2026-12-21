@@ -1967,3 +1967,103 @@ extra spread over ordinary rendering code, not one function. Not resolved.
   lower threshold slowed the run it was measuring (102 frames a second).
 - The race load still dips to about 100 frames a second for three seconds
   while the track streams in, and the intro movies run at 60.
+
+## 2026-12-20: Linux native Redux port and parity closure
+
+Local target: `/mnt/Dados-SSD/Games/NFSMW-Redux/speed.exe.bak` (5,926,912 B,
+SHA-256 `0c5675a08cd71fd6d31ca87e992a915054bd8b80d268bff0561d7ecc2067e342`,
+`.rsrc` `0x57004`, scratchpad `0x00a1ed80..0x00a1ee00`). `guest_size =
+0x60000000` (1.5 GB) eliminates OOM loading `GLOBAL/GlobalB.lzc`. Ghidra 12.2
+exported 25,765/25,765 functions and static translation produced 36,384/36,391
+functions (`41,905` entry points, `505/506` jump tables).
+
+### Kit additions (`kit/`)
+- `IDirectInputEffect` Force Feedback (`dx/com.h`, `dx/dinput.cpp`,
+  `dx/dinput_joystick.{h,cpp}`, `dx/tests/pad_tests.cpp`): 13-method vtable,
+  12 standard GUIDs, `DIDC_FORCEFEEDBACK` (`0x100`) and DX5 `DIDEVCAPS` FF
+  tail, `DIPROP_FFGAIN` (7), `DIPROP_AUTOCENTER` (9), dual-motor max mixing to
+  `host_pad_rumble()`, `dinput_reset()` cleanup, and removed the
+  `DIEDFL_FORCEFEEDBACK` filter from `enum_devices()`.
+- `host_pad_set_rumble_enabled(int)` (`dx/host_api.{h,cpp}`,
+  `host/controls/vpad.{h,cpp}`, `host/controls/vpad_host_api.cpp`): weak
+  default plus strong implementation delegating to `Vpad::set_rumble_enabled()`.
+- `recomp_run_thunk_quiet()` (`runtime/thunks.{h,cpp}`, `runtime/cpu.cpp`):
+  suppresses false-alarm `guest thunk ... stopped` logs when `.abk` routines
+  are cleanly handled by `interp_call()`.
+- Extended script keys (`host/script.cpp`): `F5`, `F6`, `F7`, `PAGEUP`,
+  `SCROLL`, `V`, `O`, `H`.
+- Earlier Redux bring-up in `kit/`: `d3d9_create_host_texture_2d()` /
+  `d3d9_release_host_texture()` (64-bit host VRAM textures for Retouch
+  Graphics v9), boolean registers `b0..b15`, `PRES`/`PRSI` FXLC ops and
+  external `.fx` loading (`XNFS-ShaderLoader-MW`), `imports_cs_shutdown()` /
+  `imports_cs_drain()`, `RenderThread::producer_m_`, and overlay teardown
+  before `g_gpu.reset()`.
+
+### Native Redux modules & verified patch sites
+- `native/redux_config.{h,c}`: parses 15 INI/table files (including
+  `NFSMWRaceFixesSettings.ini` and `NFSMW_XenonEffects.ini`) plus cached
+  `redux_get_car_ini()` inheriting `_General.ini`. Added case-insensitive
+  Linux resolver `resolve_ci_rel_path()` fixing lowercase
+  `CARS/{DELTA,MX5,997GT3RS}/textures.bin` (which previously caused false
+  `ReplacementModel` substitution of `DELTA` -> `CARRERAGT`) and uppercase
+  `.INI` files (`964.INI`, `MUSTANGSR.INI`).
+- `native/redux_unlimiter.c`: `ManufacturerHook` (`0x00581790`, 48-byte
+  scratch `0x00a1edd0`), `ReplacementModel` (`0x0075c6c0`), `RimBrands`
+  (`0x007a6490`), `BonusCarsHook` (`0x0058a9f0`), `AddOnCopsDamageFix`
+  (`0x00756e90`), and `CarPart::GetModelNameHash` (`0x00751540`) safety guard
+  plus per-car `ForceLODA` override matching `NFSMWUnlimiter.asi`
+  (`0x10009b40`). Fixes missing in-race car bodies on the 26 Redux add-on cars
+  that ship LOD A meshes only (including `ESTILO`/Civic Si, `INTEGRA00`,
+  `COBALTSS`, `350Z`, `F40`, `F50`, `R8`, and `VEYRONSS`).
+- `native/redux_race_fixes.c`: `QuickRaceModeSelectMenuHook` (`0x0058fea0`),
+  icon/label hashes for modes 6/7/8 (`0x0056e090` / `0x0056e010`), and startup
+  config across 9 race modes.
+- `native/redux_extra_options.c` & `game.toml`: `ShowSpecialVinyls` (9
+  `CMP reg, 0x409 -> 0x40a` sites + `0x0057c934`), distinct from real
+  `PurchasedCarLimit` at `0x007c1a75` (`SLOT_CAR_LIMIT = 0x00a1edc4`, value
+  `25`); `HeatLevelOverride` (`0x00435077`/`0x00435084`/`0x007a5b01`/
+  `0x007a5b10`, `SLOT_MAX_HEAT = 0x00a1edc0`); `ForceBlackEdition`,
+  `AllowLongerProfileNames`, `WorldMapAnywhere`/`SkipTrackAnywhere`,
+  `ShowPercentOn1LapRaces`, `UnfreezeKO`, `NoRevLimiter`, `BustedNISFix`,
+  `ImmobileCollisionsFix`, `MyCarsBackroom`; startup globals and edge-detected
+  hotkeys (`F5`, `F7`, `PageUp`, `Pause`, `F4`, `F6`, `ScrollLock` calling
+  `0x00604f40`, `O`, `H`) gated on focus (`0x00982c50 == 0`) and in-race
+  (`0x00925e90 == 6`).
+- `native/redux_fixes.c` & `native/redux_visuals.c`: calls Unlimiter/RaceFixes
+  startup hooks, registers `CARS\BRAKES\GEOMETRY.BIN`, and logs parsed
+  `NFSMW_XenonEffects.ini` settings.
+- `mods/core/nfsmw/{mod.toml,nfsmw.c}`: 12 F10 Redux rows (added
+  `redux_max_heat` 5..10 and `redux_rumble` synced to `0x00a1edc0` /
+  `0x00a1edcc`).
+
+### Verification matrix (CachyOS Linux, RX 6750 XT / RADV Vulkan 1.4)
+- `pytest -q tests`: `10 passed`; `tools/test.py`: `693 passed, 3 skipped`
+  (`31.07s`).
+- CTest native binaries: `pad_tests` (pass, `joystick force feedback`),
+  `dx_tests` (pass), `controls_tests` (pass), `keypad_tests` (pass).
+  Caveats: `host_tests` had 12 failures solely from missing optional MIDI
+  SoundFont `GeneralUser-GS.sf2`; `hardening_tests` has a pre-existing link
+  dependency gap against `librecomp_gen.a` (`recomp_dx` / `miniz` /
+  `host_present_display_sync`).
+- `smoke/quick-race.script` 5/5 consecutive post-fix (`build/verify-5x-all/`):
+  all `RC=0`, `41/41`, `THUNKS=0`, `REPL=0`, `faults=0`, `presented 1.000`,
+  `guest exit code: 0`, `undeliverable calls: none`. `ForceLODA=1 active`
+  fired for `ESTILO` (Runs 1, 2, 5) and `INTEGRA00` (Run 4); all 10 PNGs
+  inspected show intact car bodies. Run 5 (`RECOMP_D3D9_STATS=1`, `20,799`
+  frames): `116.5–120.0 fps`, `game thread 5.47–6.09 ms/frame`, `gpu
+  4.90–5.35 ms/frame`, `waited 0.00 ms/frame`, `19.47M+` draw calls.
+- `RECOMP_GPU_VALIDATE=1 smoke/quick-race.script` (`build/verify-val-all/`):
+  `VAL_RC=0`, `0` `VUID-`, `0` `THUNKS`, `0` `REPL`, `ForceLODA=1 active for
+  COBALTSS`, `12,144` frames, `faults=0`, `guest exit code: 0`.
+- Live `./run-redux.sh` (`build/verify-live-all.log`, `SIGTERM` at 15s, final
+  post-`ForceLODA` binary): `LIVE_RC=0`, `0` `THUNKS`, swapchain `1280x960`
+  (`199.92 Hz`), `guest exit code: 0`, `undeliverable calls: none`, audio
+  `688 pulls, 0 late, 0 starved, max gap 21.5 ms, 0 stream gaps`.
+- Additional smoke scripts (run on the build immediately prior to the
+  `redux_config.c` CI and `ForceLODA` fixes): `smoke/career-garage.script`
+  (`54/54`, `11,975` frames, `faults=0`, `THUNKS=0`, 108-car showroom) +
+  `RECOMP_GPU_VALIDATE=1` (`11,968` frames, `0` `VUID-`, `THUNKS=0`);
+  `smoke/challenge-pursuit.script` (`75/75`, `14,809` frames, `faults=0`,
+  `THUNKS=0`, Challenge `4/70` Bounty, 3D Busted NIS, hotkeys);
+  `smoke/pad-race.script` (`58/58`, `19,110` frames, `17,758` audio plays,
+  `faults=0`, `THUNKS=0`).

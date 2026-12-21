@@ -1,0 +1,149 @@
+# challenge-pursuit.script - verify alias creation, F5 UnlockAllThings,
+# Challenge Series pursuit/event launch, ExtraOptions hotkeys (F7, PAGEUP,
+# PAUSE), VisualTreatment toggle (V), and F10 overlay.
+wait 20000
+dump intro
+key RETURN down
+wait 200
+key RETURN up
+wait 12000
+dump title
+key RETURN down
+wait 200
+key RETURN up
+wait 8000
+dump alias-question
+# Choose "Yes" to create a new alias ("NAME") so Challenge Series can launch.
+key LEFT down
+wait 200
+key LEFT up
+wait 1000
+key RETURN down
+wait 200
+key RETURN up
+wait 3000
+# Dismiss autosave warning ("OK").
+key RETURN down
+wait 200
+key RETURN up
+wait 3000
+# Accept default alias "NAME".
+key RETURN down
+wait 200
+key RETURN up
+wait 3000
+dump alias-save-prompt
+# Choose "Yes" to save alias "NAME".
+key LEFT down
+wait 200
+key LEFT up
+wait 1000
+key RETURN down
+wait 200
+key RETURN up
+wait 3000
+# Dismiss "The autosave feature has been disabled." dialog ("OK").
+key RETURN down
+wait 200
+key RETURN up
+wait 4000
+# Extra OK dismissal so main menu is focused before F5 + RIGHT.
+key RETURN down
+wait 200
+key RETURN up
+wait 4000
+dump main-menu
+# Global ExtraOptions hotkey: UnlockAllThings (F5)
+key F5 down
+wait 200
+key F5 up
+wait 1500
+# Main menu order: Career (0) -> Challenge Series (1).
+key RIGHT down
+wait 200
+key RIGHT up
+wait 2000
+dump menu-challenge
+key RETURN down
+wait 200
+key RETURN up
+wait 5000
+dump challenge-list
+# Move to Challenge #4 (Pursuit icon in top row, 4th column).
+key RIGHT down
+wait 200
+key RIGHT up
+wait 600
+key RIGHT down
+wait 200
+key RIGHT up
+wait 600
+key RIGHT down
+wait 200
+key RIGHT up
+wait 1000
+key RETURN down
+wait 200
+key RETURN up
+wait 5000
+dump challenge-confirm
+# Confirmation defaults to "No"; move LEFT to "Yes" before launching.
+key LEFT down
+wait 200
+key LEFT up
+wait 1000
+key RETURN down
+wait 200
+key RETURN up
+wait 3000
+# Accept default transmission ("Auto") on the selection dialog.
+key RETURN down
+wait 200
+key RETURN up
+wait 30000
+dump challenge-loading
+wait 30000
+dump challenge-race-1
+wait 20000
+dump challenge-race-2
+key UP down
+wait 6000
+dump challenge-drive
+key F7 down
+wait 200
+key F7 up
+wait 1000
+key PAGEUP down
+wait 200
+key PAGEUP up
+wait 1000
+key PAUSE down
+wait 200
+key PAUSE up
+wait 1500
+dump hotkey-pause-on
+key PAUSE down
+wait 200
+key PAUSE up
+wait 1000
+key V down
+wait 200
+key V up
+wait 2000
+dump hotkey-vt-toggled
+key V down
+wait 200
+key V up
+wait 1500
+key F10 down
+wait 200
+key F10 up
+wait 1500
+dump hotkey-f10-open
+key F10 down
+wait 200
+key F10 up
+wait 1500
+key UP up
+dump challenge-final
+quit
