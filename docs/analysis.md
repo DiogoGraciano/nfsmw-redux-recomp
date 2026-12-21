@@ -132,6 +132,44 @@ see the section below once a run has been recorded.
 
 Recorded runs of the pipeline against this executable, newest first.
 
+#### 2026-12-21: Startup fullscreen, HD rearview mirror, 4096² shadow viewport/bias fixes, native FFmpeg VP6 FMVs
+
+Addressed real playtest feedback against `/mnt/Dados-SSD/Games/NFSMW-Redux/speed.exe.bak`
+(`36,384/36,391` translated functions, 0 errors):
+
+- **Startup window mode (`kit/mods/display_settings.{h,cpp}`, `kit/host/sdl/main.cpp`, `run-redux.sh`)**:
+  added `--fullscreen`/`--borderless`/`--windowed` CLI flags, `RECOMP_WINDOW_MODE` env var,
+  `mods_display_override_window()`, and startup `apply_window_mode()`. `run-redux.sh` defaults
+  to `--fullscreen` (`NFSMW_WINDOW_MODE`), and the Heroic shortcut `NFSMWReduxRecompLinux` sets
+  `launchFullScreen: true`.
+- **Rearview mirror & HDReflections (`game.toml`, `native/redux_visuals.c`, `mods/core/nfsmw/nfsmw.c`)**:
+  fixed `BACKBUF_W/H` (`0x00982be4`/`0x00982be8`), hooked `CreateRenderTargets` (`0x006bd7c0`)
+  so HD targets allocate on first pass (`road=960x540 veh=512 mirror=768x380` at 1080p),
+  patched road reflection viewports (`0x006bd17a/81`, `0x006cfc23/2a`), ported
+  `ForceEnableMirror` (`0x006cfb72`, `0x006cfbc5`, `0x00595ddd JMP 0x00595df3`, fresh-profile
+  `PlayerSettings+0x39 = 1`), scaled the widescreen mirror quad to fit the 16:9 bezel
+  (`135.0f * (4/3) / g_aspect`), and applied `RestoreWaterReflections` (`0x006bfef7`,
+  `0x006de508`) and `VehicleReflectionBrightness` (`0x006db5ab`).
+- **4096² shadows (`native/redux_visuals.c`, `game.toml`)**:
+  hooked `GetShadowMapWidth`/`GetShadowMapHeight` (`0x006c86b0`/`0x006c86c0`, previously
+  hardcoded to `1024` causing a 4x viewport/texel mismatch against the `4096x4096` map),
+  applied WidescreenFix `ShadowsFix` (`0x006de377/79`), `ImproveShadowLOD` (`0x006e5173`,
+  `0x006bff1f/a1 PUSH 0x6102`), and scaled depth bias (`0x006e54e1` reading
+  `SLOT_SHADOW_DEPTH_BIAS=0x00a1edd0` and `0x00901abc`). Confirmed `kit/host/gpu/vulkan/d3d9_vulkan.cpp:902`
+  already maps `RS_DEPTHBIAS`/`RS_SLOPESCALEDEPTHBIAS` to `vkCmdSetDepthBias(cb, bias * 16777215.0f, 0.0f, slope)`.
+- **Native FFmpeg VP6 FMVs (`kit/cmake/Dependencies.cmake`, `kit/dx/vp6.{h,cpp}`, `native/redux_video.c`)**:
+  enabled `vp6,vp6f` in bundled FFmpeg (`libavcodec.so.61`) and hooked `0x007fbbe7`, `0x007fbca3`,
+  `0x007fc55d`, `0x007fc574`, `0x007f9fc2`, `0x007f95c3`, and `0x006caec0` with bottom-up row
+  flip, studio-black clearing, per-decoder guest buffer reuse (`fn_007fc5f5`/`fn_007fc603`), and
+  direct BT.601 YUV420p->BGRA lock upload. All 31 `2560x1440` Redux movies decode via FFmpeg;
+  the quirky `3840x2160` `ealogo_english_ntsc.vp6` (whose AC stream fails FFmpeg's `vp6_parse_coeff`)
+  falls back to EA's decoder for `w > 2560` while keeping native YUV->BGRA upload.
+- **Verification**:
+  - `pytest -q tests`: `10 passed in 0.04s`.
+  - `ctest --test-dir build/cmake/linux -R "pad_tests|d3d9_raster_tests|controls_tests"`: `4/4 passed` (`d3d9_raster_tests`, `pad_tests`, `keypad_tests`, `controls_tests`).
+  - `pop_smoke` FMV + `RECOMP_GPU_VALIDATE=1 smoke/quick-race.script`: `FMV_RC=0`, `QUICK_RC=0`, `0` Vulkan `VUID-` errors, visual inspection verified clean `EA | HD` logo, upright sharp `2560x1440` `attract_movie`, rearview mirror cleanly inside 16:9 bezel, and sharp 4096² bridge/car shadows.
+  - Live `./run-redux.sh`: `[host] startup window mode: fullscreen`, `0 late / 0 starved` audio (`458 pulls`), `CreateShadowMap: 4096x4096`, `road=960x540 veh=512 mirror=768x380`, `[vp6] opened FFmpeg VP6 decoder 2560x1440`; `./run-redux.sh --windowed` confirmed override; Heroic shortcut verified from `/tmp` (`launchFullScreen: True`).
+
 #### 2026-12-20: Phases 2-4 complete (native Redux modules, 4K shadows, Retouch Graphics v9, clean teardown, 5/5 quick-race)
 
 All remaining Redux layers were implemented cleanly without touching the

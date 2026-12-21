@@ -53,11 +53,11 @@ flowchart TD
     subgraph L3["Camada 3: Hooks e Mods Nativos (native/ + mods/core/nfsmw/ + game.toml)"]
         CORE["Core & Limits:\nredux_config.{h,c} (15 INIs + UnlimiterData, resolver CI Linux),\nredux_fixes.c (SpeedReflect, HDContentSupport, XenonEffects,\nCARS\\BRAKES\\GEOMETRY.BIN, botões Xbox/PS, null-check 0x00501640),\nredux_unlimiter.c (Manufs, ReplacementModel, ForceLODA,\nRimBrands, BonusCars, CopsDamageFix, ForceStockAI),\nredux_race_fixes.c (ModeSelect, ícones/labels, 9 modos)"]
         QOL["QoL / Input / HUD:\nmods/core/nfsmw (WidescreenFix, 120 Hz, 12 opções F10 Redux),\nredux_extra_options.c (ExtraOptions, CarLimit=25, Heat 1..10,\nShowSpecialVinyls, 9 hotkeys), SDL3 deadzone + FFB rumble"]
-        VIS["Visual / Graphics:\nredux_visuals.c (NFSMWGraphics, Bloom 2x,\nMotionBlur, HDReflections, FEShadows, 4096² Shadow),\nredux_textures.c (Retouch Graphics v9 DDS/PNG,\nGenericTextures, NextGenShaderValues, TimeOfDay)"]
+        VIS["Visual / Graphics / Video:\nredux_visuals.c (NFSMWGraphics, Bloom 2x, MotionBlur,\nHDReflections 960x540/768x380, ForceEnableMirror,\n4096² Shadow + 0x006c86b0/c0 + WSF ShadowsFix/LOD/bias),\nredux_textures.c (Retouch Graphics v9 DDS/PNG,\nGenericTextures, NextGenShaderValues, TimeOfDay),\nredux_video.c (FFmpeg VP6 1440p + YUV420->BGRA direto)"]
     end
 
     subgraph L4["Camada 4: Backend Nativo Linux x86_64"]
-        SDL["SDL3 (Janela, Eventos, Gamepad, Deadzone)"]
+        SDL["SDL3 (Janela --fullscreen/--borderless/--windowed,\nEventos, Gamepad, Deadzone, FFmpeg vp6/vp6f)"]
         VK["Vulkan 1.4 (RADV / RX 6750 XT)\nSM 1.1/1.4/2.0/3.0 + bool regs b0..b15 -> GLSL/SPIR-V\nShadow 4096² D24S8, Reflexos HD, Bloom 2x\nd3d9_create_host_texture_2d() em VRAM 64-bit\nRenderThread producer_m_ + shutdown limpo"]
     end
 

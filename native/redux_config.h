@@ -33,6 +33,7 @@
 #define SLOT_CAR_LIMIT       0x00a1edc4u /* u32: PurchasedCarLimit (default 25) */
 #define SLOT_MIN_HEAT        0x00a1edc8u /* f32: HeatLevelOverride min (1.0..10.0) */
 #define SLOT_EO_FLAGS        0x00a1edccu /* u32: EO runtime flags synced with core.nfsmw */
+#define SLOT_SHADOW_DEPTH_BIAS 0x00a1edd0u /* f32: WSF scaled D3DRS_DEPTHBIAS numerator */
 #define SLOT_STR_SCRATCH     0x00a1ee00u /* 128-byte guest string scratch */
 #define SLOT_VEC_SCRATCH     0x00a1ee80u /* 16-byte guest D3DXVECTOR4 scratch */
 

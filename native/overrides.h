@@ -28,9 +28,19 @@
 #define FN_00585d60 native_00585d60 /* NFSMWHDContentSupport: HDFontSupport (text) */
 #define FN_006d1260 native_006d1260 /* NFSMWHDContentSupport: HDFontSupport (quad UV) */
 #define FN_006c8770 native_006c8770 /* CreateShadowMap: scalable 512..8192 (4096^2 default) */
+#define FN_006c86b0 native_006c86b0 /* GetShadowMapWidth: match allocated shadow map res */
+#define FN_006c86c0 native_006c86c0 /* GetShadowMapHeight: match allocated shadow map res */
+#define FN_006bd7c0 native_006bd7c0 /* CreateRenderTargets: apply HD dims before alloc */
 #define FN_006c6cc0 native_006c6cc0 /* RetouchGraphics v9 diffuse texture bind */
 #define FN_006c6d10 native_006c6d10 /* RetouchGraphics v9 multi-slot texture bind */
 #define FN_006d6cf0 native_006d6cf0 /* NextGenShaderValues + GenericTextures + frame ticks */
+#define FN_007fbbe7 native_007fbbe7 /* VP6_InitDecoder: native FFmpeg AV_CODEC_ID_VP6 */
+#define FN_007fbca3 native_007fbca3 /* VP6_SetPostProc: no-op for native VP6 handle */
+#define FN_007fc55d native_007fc55d /* VP6_DecodeFrame: feed skipped frames to FFmpeg */
+#define FN_007fc574 native_007fc574 /* VP6_DestroyDecoder: close FFmpeg VP6 handle */
+#define FN_007f9fc2 native_007f9fc2 /* VP6_CODEC_INTERNAL::DecodeFrame: native FFmpeg */
+#define FN_007f95c3 native_007f95c3 /* YUV420_to_RGB: fast native BT.601 LUT */
+#define FN_006caec0 native_006caec0 /* MoviePlayer::UploadFrame: direct YUV->BGRA lock */
 #define FN_00581790 native_00581790 /* Unlimiter: ManufacturerHook */
 #define FN_0075c6c0 native_0075c6c0 /* Unlimiter: ReplacementModel fallback */
 #define FN_007a6490 native_007a6490 /* Unlimiter: RimBrands hash lookup */

@@ -430,8 +430,11 @@ static void apply_resolution(uint32_t w, uint32_t h) {
     put_float(HUD_CENTRE_X, centre);
     put_float(AUTOSCULPT_SCALE, 480.0f * g_aspect);
     put_float(ARREST_BLUR, (1.0f / 640.0f) * ((4.0f / 3.0f) / g_aspect));
-    put_float(SLOT_MIRROR_A, (centre - 320.0f) + 450.0f);
-    put_float(SLOT_MIRROR_B, (centre - 320.0f) + 190.0f);
+    float mirror_half = 135.0f * (4.0f / 3.0f) / g_aspect;
+    if (mirror_half > 130.0f)
+        mirror_half = 130.0f;
+    put_float(SLOT_MIRROR_A, centre + mirror_half);
+    put_float(SLOT_MIRROR_B, centre - mirror_half);
     put_float(SLOT_SHADOW_H, g_hor);
     g_hud_offset = 240.0f * g_aspect - 320.0f;
     g_fe_scale = fe * g_aspect / (4.0f / 3.0f);

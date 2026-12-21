@@ -6,6 +6,9 @@
 #include <stdio.h>
 
 void native_006c8770(X86 *c);
+void native_006c86b0(X86 *c);
+void native_006c86c0(X86 *c);
+void native_006bd7c0(X86 *c);
 
 /* Verified speed.exe.bak graphics globals (from LoadSettings 0x006c1c00). */
 #define GFX_CAR_REFL_DETAIL    0x009017b8u /* g_CarEnvironmentMapEnable */
@@ -31,8 +34,10 @@ void native_006c8770(X86 *c);
 #define REFL_VEH_RES_GLOBAL    0x008f8ff4u
 #define REFL_VEH_BRIGHTNESS    0x008f935cu
 #define FE_SHADOW_BYTE         0x008fae44u
-#define BACKBUF_W_ADDR         0x00982be8u
-#define BACKBUF_H_ADDR         0x00982becu
+#define PLAYER_SETTINGS_LIST   0x0091cf90u
+#define SHADOW_SLOPE_BIAS_ADDR 0x00901abcu
+#define BACKBUF_W_ADDR         0x00982be4u
+#define BACKBUF_H_ADDR         0x00982be8u
 
 /* CreateShadowMap (0x006c8770) globals */
 #define SHADOW_COLOR_TEX_PTR   0x00982cf0u
@@ -49,6 +54,7 @@ static int s_last_reload_key = 0;
 static int s_vt_hotkey_override = -1;
 static uint32_t s_last_bb_w = 0, s_last_bb_h = 0;
 static int s_last_hd_refl = -1;
+static uint32_t s_last_ps_ptr = 0;
 
 static uint32_t clamp_pow2_res(uint32_t v, uint32_t lo, uint32_t hi) {
     if (v < lo)
@@ -184,6 +190,59 @@ static uint32_t tex_get_surface_level0(X86 *c, uint32_t tex, uint32_t out_ptr) {
     return hr;
 }
 
+static void update_shadow_bias(uint32_t res) {
+    /* WidescreenFix ShadowsRes depth-bias scaling: above 3072, scale linearly
+     * relative to 3072 so 4096^2 D24S8 shadows avoid self-shadowing acne. */
+    float scale = (res > 3072u) ? ((float)res / 3072.0f) : 1.0f;
+    float bias = 4.0f * scale;
+    redux_wr_f32(SLOT_SHADOW_DEPTH_BIAS, bias);
+    redux_wr_f32(SHADOW_SLOPE_BIAS_ADDR, bias);
+}
+
+/* GetShadowMapWidth (0x006c86b0) and GetShadowMapHeight (0x006c86c0):
+ * must match the size allocated in native_006c8770 (vanilla hardcoded 1024). */
+void native_006c86b0(X86 *c) {
+    uint32_t ret = rd32(c->r[R_ESP]);
+    c->r[R_EAX] = chosen_shadow_res();
+    c->eip = ret;
+    c->r[R_ESP] += 4u;
+}
+
+void native_006c86c0(X86 *c) {
+    uint32_t ret = rd32(c->r[R_ESP]);
+    c->r[R_EAX] = chosen_shadow_res();
+    c->eip = ret;
+    c->r[R_ESP] += 4u;
+}
+
+static void redux_visuals_prepare_render_targets(void) {
+    const ReduxConfig *cfg = redux_config_get();
+    uint32_t res = chosen_shadow_res();
+    if (res >= 1024u && rd32(GFX_SHADOW_DETAIL) == 0u)
+        wr32(GFX_SHADOW_DETAIL, 2u);
+    if (cfg->refl_hd && rd32(GFX_ROAD_REFL_DETAIL) == 0u)
+        wr32(GFX_ROAD_REFL_DETAIL, 3u);
+    if (cfg->refl_hd && rd32(GFX_CAR_REFL_DETAIL) == 0u)
+        wr32(GFX_CAR_REFL_DETAIL, 1u);
+    if (s_vt_hotkey_override < 0 && rd32(GFX_VISUAL_TREATMENT) == 0u &&
+        !(rd32(SLOT_REDUX_FLAGS) & REDUX_FLAG_MOD_OVERRIDE))
+        wr32(GFX_VISUAL_TREATMENT, 1u);
+    update_shadow_bias(res);
+    int hd_on = redux_flag_enabled(REDUX_FLAG_HD_REFLECTIONS, cfg->refl_hd);
+    s_last_hd_refl = hd_on;
+    s_last_bb_w = rd32(BACKBUF_W_ADDR);
+    s_last_bb_h = rd32(BACKBUF_H_ADDR);
+    update_reflection_dims(s_last_bb_w, s_last_bb_h, hd_on);
+}
+
+/* CreateRenderTargets (0x006bd7c0): ensure HD reflection and shadow dimensions
+ * are configured before CreateMirrorTarget (0x006bcfa0) and viewport table
+ * setup (0x006bd0d0) execute. */
+void native_006bd7c0(X86 *c) {
+    redux_visuals_prepare_render_targets();
+    fn_006bd7c0(c);
+}
+
 /* Native CreateShadowMap (0x006c8770, cdecl 0 args) supporting 512..8192 (default 4096^2). */
 void native_006c8770(X86 *c) {
     uint32_t ret = rd32(c->r[R_ESP]);
@@ -281,6 +340,10 @@ void redux_visuals_apply_startup(void) {
         wr32(GFX_ROAD_REFL_DETAIL, 3u);
     if (cfg->refl_hd && rd32(GFX_CAR_REFL_DETAIL) == 0u)
         wr32(GFX_CAR_REFL_DETAIL, 1u);
+    if (s_vt_hotkey_override < 0 && rd32(GFX_VISUAL_TREATMENT) == 0u &&
+        !(rd32(SLOT_REDUX_FLAGS) & REDUX_FLAG_MOD_OVERRIDE))
+        wr32(GFX_VISUAL_TREATMENT, 1u);
+    update_shadow_bias(chosen_shadow_res());
 
     redux_wr_f32(REFL_VEH_BRIGHTNESS, cfg->refl_vehicle_brightness);
     int fe_on = redux_flag_enabled(REDUX_FLAG_FE_SHADOWS,
@@ -375,4 +438,19 @@ void redux_visuals_frame_tick(X86 *c) {
     int fe_on = redux_flag_enabled(REDUX_FLAG_FE_SHADOWS,
                                    cfg->fe_render_world_shadows || cfg->fe_render_car_shadows);
     wr8(FE_SHADOW_BYTE, fe_on ? 1u : 0u);
+
+    /* Ensure fresh profiles default RearViewMirror ON when ForceEnableMirror=1,
+     * while still allowing the player to toggle it off in Options afterwards. */
+    if (cfg->refl_force_mirror) {
+        uint32_t obj = rd32(PLAYER_SETTINGS_LIST);
+        uint32_t ps = (obj && obj + 0x14u < GUEST_SIZE) ? rd32(obj + 0x10u) : 0u;
+        if (ps && ps != s_last_ps_ptr && ps + 0x40u < GUEST_SIZE) {
+            s_last_ps_ptr = ps;
+            if (rd8(ps + 0x39u) == 0u) {
+                wr8(ps + 0x39u, 1u);
+                fprintf(stderr, "[redux] RearViewMirror defaulted ON (PlayerSettings=0x%08x)\n",
+                        ps);
+            }
+        }
+    }
 }

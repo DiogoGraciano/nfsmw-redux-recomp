@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$SCRIPT_DIR/build/package/SpeedRecomp/SpeedRecomp"
 NFSMW_DIR="${NFSMW_DIR:-/mnt/Dados-SSD/Games/NFSMW-Redux}"
 EXE_PATH="${NFSMW_EXE:-$NFSMW_DIR/speed.exe.bak}"
+NFSMW_WINDOW_MODE="${NFSMW_WINDOW_MODE:-fullscreen}"
 
 if [[ ! -x "$BIN" ]]; then
     echo "Erro: executável não encontrado em $BIN" >&2
@@ -18,4 +19,22 @@ if [[ ! -f "$EXE_PATH" ]]; then
     exit 1
 fi
 
-exec "$BIN" --exe "$EXE_PATH" "$@"
+WIN_ARGS=()
+HAS_WIN_FLAG=0
+for arg in "$@"; do
+    case "$arg" in
+        --fullscreen|--borderless|--windowed)
+            HAS_WIN_FLAG=1
+            break
+            ;;
+    esac
+done
+if [[ "$HAS_WIN_FLAG" -eq 0 ]]; then
+    case "$NFSMW_WINDOW_MODE" in
+        fullscreen|borderless|windowed)
+            WIN_ARGS=("--$NFSMW_WINDOW_MODE")
+            ;;
+    esac
+fi
+
+exec "$BIN" --exe "$EXE_PATH" "${WIN_ARGS[@]}" "$@"
