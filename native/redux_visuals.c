@@ -9,6 +9,7 @@ void native_006c8770(X86 *c);
 void native_006c86b0(X86 *c);
 void native_006c86c0(X86 *c);
 void native_006bd7c0(X86 *c);
+void native_006d71f0(X86 *c);
 void native_006e6e40(X86 *c);
 void native_00750b10(X86 *c);
 
@@ -35,7 +36,6 @@ void native_00750b10(X86 *c);
 #define REFL_MIRROR_H          0x008f900cu
 #define REFL_VEH_RES_GLOBAL    0x008f8ff4u
 #define REFL_VEH_BRIGHTNESS    0x008f935cu
-#define FE_SHADOW_BYTE         0x008fae44u
 #define PLAYER_SETTINGS_LIST   0x0091cf90u
 #define SHADOW_SLOPE_BIAS_ADDR 0x00901abcu
 #define BACKBUF_W_ADDR         0x00982be4u
@@ -65,6 +65,9 @@ void native_00750b10(X86 *c);
 #define VT_BLOOM_TEX_PTR     0x00982964u
 #define VT_CUR_RT_SURF_PTR   0x00982a28u
 #define VT_CUR_VIEW_DESC_PTR 0x00982a20u
+#define ROAD_REFL_TEX_PTR    0x00982a6cu
+#define VIEW_ARRAY_MODE_BASE 0x009195e4u
+#define VIEW_ENTRY_STRIDE    0x70u
 #define VT_EFFECT_SHADER_PTR  0x0093deb8u
 #define FE_EFFECT_SHADER_PTR  0x0093de9cu
 #define MIRROR_ALPHA_MASK_PTR 0x00982b4cu
@@ -266,6 +269,98 @@ static void dev_stretch_rect(X86 *c, uint32_t dev, uint32_t src_surf, uint32_t d
     wr32(c->r[R_ESP], REDUX_RET_SITE);
     recomp_call(c, fn);
     redux_restore_cpu(c, &saved);
+}
+
+static void dev_set_render_target(X86 *c, uint32_t dev, uint32_t idx, uint32_t surf) {
+    if (!dev || dev >= GUEST_SIZE)
+        return;
+    uint32_t vt = rd32(dev);
+    if (!vt || vt >= GUEST_SIZE)
+        return;
+    uint32_t fn = rd32(vt + 0x94u);
+    if (!fn)
+        return;
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], surf);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], idx);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], dev);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn);
+    redux_restore_cpu(c, &saved);
+}
+
+static uint32_t dev_get_render_target(X86 *c, uint32_t dev, uint32_t idx, uint32_t out_ptr) {
+    if (!dev || dev >= GUEST_SIZE || !out_ptr)
+        return 0x80004005u;
+    uint32_t vt = rd32(dev);
+    if (!vt || vt >= GUEST_SIZE)
+        return 0x80004005u;
+    uint32_t fn = rd32(vt + 0x98u);
+    if (!fn)
+        return 0x80004005u;
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], out_ptr);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], idx);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], dev);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn);
+    uint32_t hr = c->r[R_EAX];
+    redux_restore_cpu(c, &saved);
+    return hr;
+}
+
+static void dev_set_depth_stencil(X86 *c, uint32_t dev, uint32_t surf) {
+    if (!dev || dev >= GUEST_SIZE)
+        return;
+    uint32_t vt = rd32(dev);
+    if (!vt || vt >= GUEST_SIZE)
+        return;
+    uint32_t fn = rd32(vt + 0x9cu);
+    if (!fn)
+        return;
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], surf);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], dev);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn);
+    redux_restore_cpu(c, &saved);
+}
+
+static uint32_t dev_get_depth_stencil(X86 *c, uint32_t dev, uint32_t out_ptr) {
+    if (!dev || dev >= GUEST_SIZE || !out_ptr)
+        return 0x80004005u;
+    uint32_t vt = rd32(dev);
+    if (!vt || vt >= GUEST_SIZE)
+        return 0x80004005u;
+    uint32_t fn = rd32(vt + 0xa0u);
+    if (!fn)
+        return 0x80004005u;
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], out_ptr);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], dev);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn);
+    uint32_t hr = c->r[R_EAX];
+    redux_restore_cpu(c, &saved);
+    return hr;
 }
 
 static void release_mirror_vt_target(X86 *c) {
@@ -499,66 +594,116 @@ static void reapply_mirror_alpha_mask(X86 *c, uint32_t dev) {
     redux_restore_cpu(c, &saved);
 }
 
+/* HDReflections companion hook (0x10002eb0): clear REFLECTEDTEX (0x00982a6c)
+ * when rendering non-main views so RestoreShaders doesn't sample the main
+ * camera's road reflection target inside the mirror or vehicle envmap. */
+void native_006d71f0(X86 *c) {
+    uint32_t vdesc = rd32(VT_CUR_VIEW_DESC_PTR);
+    if (vdesc && vdesc + 8u < GUEST_SIZE) {
+        uint32_t vid = rd32(vdesc + 4u);
+        if (vid < 32u) {
+            uint32_t vmode = rd32(VIEW_ARRAY_MODE_BASE + vid * VIEW_ENTRY_STRIDE);
+            if (vmode != 1u) {
+                uint32_t saved_tex = rd32(ROAD_REFL_TEX_PTR);
+                wr32(ROAD_REFL_TEX_PTR, 0u);
+                fn_006d71f0(c);
+                wr32(ROAD_REFL_TEX_PTR, saved_tex);
+                return;
+            }
+        }
+    }
+    fn_006d71f0(c);
+}
+
+static void reapply_mirror_alpha_mask_bound(X86 *c, uint32_t dev, uint32_t mir_surf) {
+    if (!dev || dev >= GUEST_SIZE || !mir_surf)
+        return;
+    wr32(SLOT_VEC_SCRATCH, 0u);
+    wr32(SLOT_VEC_SCRATCH + 4u, 0u);
+    int32_t hr_rt = (int32_t)dev_get_render_target(c, dev, 0u, SLOT_VEC_SCRATCH);
+    uint32_t prev_rt = (hr_rt >= 0) ? rd32(SLOT_VEC_SCRATCH) : 0u;
+    int32_t hr_ds = (int32_t)dev_get_depth_stencil(c, dev, SLOT_VEC_SCRATCH + 4u);
+    uint32_t prev_ds = (hr_ds >= 0) ? rd32(SLOT_VEC_SCRATCH + 4u) : 0u;
+
+    dev_set_render_target(c, dev, 0u, mir_surf);
+    dev_set_depth_stencil(c, dev, 0u);
+    reapply_mirror_alpha_mask(c, dev);
+    if (prev_rt) {
+        dev_set_render_target(c, dev, 0u, prev_rt);
+        com_release(c, prev_rt);
+    }
+    if (prev_ds) {
+        dev_set_depth_stencil(c, dev, prev_ds);
+        com_release(c, prev_ds);
+    }
+}
+
 /* HDReflections RestoreVisualTreatment on the rearview mirror RT before
  * 0x006e6e40 composites the mirror quad onto the backbuffer. Uses a scratch
  * RT to ping-pong so Vulkan never samples and writes the same image. */
 void native_006e6e40(X86 *c) {
     const ReduxConfig *cfg = redux_config_get();
     uint32_t param_1 = rd32(c->r[R_ESP] + 4u);
-    if (!s_in_mirror_vt && param_1 == 0u && cfg->refl_restore_vt &&
-        rd8(MIRROR_VIEW_ENABLED) != 0u && rd32(GAME_FLOW_STATE) == 6u &&
-        rd32(GFX_VISUAL_TREATMENT) != 0u && rd8(VT_ACTIVE_BYTE) != 0u) {
-        uint32_t vt = rd32(GFX_VT_STRUCT_PTR);
-        uint32_t vt_fx = rd32(VT_EFFECT_SHADER_PTR);
-        uint32_t mir_tex = rd32(MIRROR_COLOR_TEX_PTR);
+    if (!s_in_mirror_vt && param_1 == 0u && rd8(MIRROR_VIEW_ENABLED) != 0u &&
+        rd32(GAME_FLOW_STATE) == 6u) {
         uint32_t mir_surf = rd32(MIRROR_COLOR_SURF_PTR);
         uint32_t dev = rd32(REDUX_D3D_DEVICE_PTR);
-        uint32_t mw = rd32(REFL_MIRROR_W);
-        uint32_t mh = rd32(REFL_MIRROR_H);
-        if (vt && vt_fx && mir_tex && mir_surf && dev && mw && mh &&
-            ensure_mirror_vt_target(c, dev, mw, mh)) {
+        if (cfg->refl_restore_vt && rd32(GFX_VISUAL_TREATMENT) != 0u &&
+            rd8(VT_ACTIVE_BYTE) != 0u) {
+            uint32_t vt = rd32(GFX_VT_STRUCT_PTR);
+            uint32_t vt_fx = rd32(VT_EFFECT_SHADER_PTR);
+            uint32_t mir_tex = rd32(MIRROR_COLOR_TEX_PTR);
+            uint32_t mw = rd32(REFL_MIRROR_W);
+            uint32_t mh = rd32(REFL_MIRROR_H);
+            if (vt && vt_fx && mir_tex && mir_surf && dev && mw && mh &&
+                ensure_mirror_vt_target(c, dev, mw, mh)) {
+                s_in_mirror_vt = 1;
+                uint32_t saved_idx = rd32(VT_PINGPONG_IDX);
+                uint32_t saved_tex0 = rd32(VT_TEX_ARRAY_ADDR);
+                uint32_t saved_tex1 = rd32(VT_TEX_ARRAY_ADDR + 4u);
+                uint32_t saved_surf0 = rd32(VT_SURF_ARRAY_ADDR);
+                uint32_t saved_surf1 = rd32(VT_SURF_ARRAY_ADDR + 4u);
+                uint32_t saved_bloom = rd32(VT_BLOOM_TEX_PTR);
+                uint32_t saved_cur_rt = rd32(VT_CUR_RT_SURF_PTR);
+                uint32_t saved_cur_view = rd32(VT_CUR_VIEW_DESC_PTR);
+
+                wr32(VT_PINGPONG_IDX, 0u);
+                wr32(VT_TEX_ARRAY_ADDR, mir_tex);
+                wr32(VT_TEX_ARRAY_ADDR + 4u, s_mirror_vt_tex);
+                wr32(VT_SURF_ARRAY_ADDR, mir_surf);
+                wr32(VT_SURF_ARRAY_ADDR + 4u, s_mirror_vt_surf);
+                wr32(VT_BLOOM_TEX_PTR, mir_tex);
+                wr32(VT_CUR_RT_SURF_PTR, mir_surf);
+                wr32(VT_CUR_VIEW_DESC_PTR, MIRROR_RT_DESC_PTR);
+
+                ReduxCpuState saved;
+                redux_save_cpu(c, &saved);
+                c->r[R_ECX] = vt;
+                c->r[R_ESP] -= 4u;
+                wr32(c->r[R_ESP], 0u);
+                c->r[R_ESP] -= 4u;
+                wr32(c->r[R_ESP], REDUX_RET_SITE);
+                recomp_call(c, FN_VT_APPLY_TARGET);
+                redux_restore_cpu(c, &saved);
+
+                if (rd32(VT_PINGPONG_IDX) == 1u)
+                    dev_stretch_rect(c, dev, s_mirror_vt_surf, mir_surf);
+
+                reapply_mirror_alpha_mask_bound(c, dev, mir_surf);
+
+                wr32(VT_PINGPONG_IDX, saved_idx);
+                wr32(VT_TEX_ARRAY_ADDR, saved_tex0);
+                wr32(VT_TEX_ARRAY_ADDR + 4u, saved_tex1);
+                wr32(VT_SURF_ARRAY_ADDR, saved_surf0);
+                wr32(VT_SURF_ARRAY_ADDR + 4u, saved_surf1);
+                wr32(VT_BLOOM_TEX_PTR, saved_bloom);
+                wr32(VT_CUR_RT_SURF_PTR, saved_cur_rt);
+                wr32(VT_CUR_VIEW_DESC_PTR, saved_cur_view);
+                s_in_mirror_vt = 0;
+            }
+        } else if (mir_surf && dev) {
             s_in_mirror_vt = 1;
-            uint32_t saved_idx = rd32(VT_PINGPONG_IDX);
-            uint32_t saved_tex0 = rd32(VT_TEX_ARRAY_ADDR);
-            uint32_t saved_tex1 = rd32(VT_TEX_ARRAY_ADDR + 4u);
-            uint32_t saved_surf0 = rd32(VT_SURF_ARRAY_ADDR);
-            uint32_t saved_surf1 = rd32(VT_SURF_ARRAY_ADDR + 4u);
-            uint32_t saved_bloom = rd32(VT_BLOOM_TEX_PTR);
-            uint32_t saved_cur_rt = rd32(VT_CUR_RT_SURF_PTR);
-            uint32_t saved_cur_view = rd32(VT_CUR_VIEW_DESC_PTR);
-
-            wr32(VT_PINGPONG_IDX, 0u);
-            wr32(VT_TEX_ARRAY_ADDR, mir_tex);
-            wr32(VT_TEX_ARRAY_ADDR + 4u, s_mirror_vt_tex);
-            wr32(VT_SURF_ARRAY_ADDR, mir_surf);
-            wr32(VT_SURF_ARRAY_ADDR + 4u, s_mirror_vt_surf);
-            wr32(VT_BLOOM_TEX_PTR, mir_tex);
-            wr32(VT_CUR_RT_SURF_PTR, mir_surf);
-            wr32(VT_CUR_VIEW_DESC_PTR, MIRROR_RT_DESC_PTR);
-
-            ReduxCpuState saved;
-            redux_save_cpu(c, &saved);
-            c->r[R_ECX] = vt;
-            c->r[R_ESP] -= 4u;
-            wr32(c->r[R_ESP], 0u);
-            c->r[R_ESP] -= 4u;
-            wr32(c->r[R_ESP], REDUX_RET_SITE);
-            recomp_call(c, FN_VT_APPLY_TARGET);
-            redux_restore_cpu(c, &saved);
-
-            if (rd32(VT_PINGPONG_IDX) == 1u)
-                dev_stretch_rect(c, dev, s_mirror_vt_surf, mir_surf);
-
-            reapply_mirror_alpha_mask(c, dev);
-
-            wr32(VT_PINGPONG_IDX, saved_idx);
-            wr32(VT_TEX_ARRAY_ADDR, saved_tex0);
-            wr32(VT_TEX_ARRAY_ADDR + 4u, saved_tex1);
-            wr32(VT_SURF_ARRAY_ADDR, saved_surf0);
-            wr32(VT_SURF_ARRAY_ADDR + 4u, saved_surf1);
-            wr32(VT_BLOOM_TEX_PTR, saved_bloom);
-            wr32(VT_CUR_RT_SURF_PTR, saved_cur_rt);
-            wr32(VT_CUR_VIEW_DESC_PTR, saved_cur_view);
+            reapply_mirror_alpha_mask_bound(c, dev, mir_surf);
             s_in_mirror_vt = 0;
         }
     }
@@ -757,7 +902,6 @@ void redux_visuals_apply_startup(void) {
     redux_wr_f32(REFL_VEH_BRIGHTNESS, cfg->refl_vehicle_brightness);
     int fe_on = redux_flag_enabled(REDUX_FLAG_FE_SHADOWS,
                                    cfg->fe_render_world_shadows || cfg->fe_render_car_shadows);
-    wr8(FE_SHADOW_BYTE, fe_on ? 1u : 0u);
 
     int hd_on = redux_flag_enabled(REDUX_FLAG_HD_REFLECTIONS, cfg->refl_hd);
     s_last_hd_refl = hd_on;
@@ -843,10 +987,6 @@ void redux_visuals_frame_tick(X86 *c) {
         s_last_bb_h = bb_h;
         update_reflection_dims(bb_w, bb_h, hd_on);
     }
-
-    int fe_on = redux_flag_enabled(REDUX_FLAG_FE_SHADOWS,
-                                   cfg->fe_render_world_shadows || cfg->fe_render_car_shadows);
-    wr8(FE_SHADOW_BYTE, fe_on ? 1u : 0u);
 
     /* Ensure fresh profiles default RearViewMirror ON when ForceEnableMirror=1,
      * while still allowing the player to toggle it off in Options afterwards. */

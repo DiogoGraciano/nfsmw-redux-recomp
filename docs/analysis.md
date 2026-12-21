@@ -132,6 +132,23 @@ see the section below once a run has been recorded.
 
 Recorded runs of the pipeline against this executable, newest first.
 
+#### 2026-12-21: Pitch-black `ps_1_x` shadow fix, HD reflection shader restore, shadow bias slot collision, and VT-off mirror mask
+
+- **Root causes fixed**:
+  1. **Unclamped `ps_1_x` pixel shader constants (`kit/host/gpu/vulkan/d3d9_vulkan.cpp`)**: `IDI_SHADOW_CG_FX/world/p0` (`ps_1_1`) multiplies `t0 * v0 * c0 * c1` with `DEF c1 = (1, 1, 1, 2)` and `c0.w = 0.9` (main) / `1.8` (mirror/envmap/road reflection). Without D3D9's `ps_1_x` `[-1.0, 1.0]` constant register clamp, `r0.a` saturated to `1.0` and `SRCALPHA/INVSRCALPHA` overwrote shadowed asphalt with solid pitch-black `[4, 4, 5]` / `[4, 4, 6]` pixels. `VkRenderer::fill_constants()` now clamps `p.pixel && p.major == 1` float registers to `[-1.0, 1.0]`.
+  2. **Shadow-map sampler border mode (`kit/host/gpu/vulkan/d3d9_vulkan.cpp`)**: `VkRenderer::shadow_sampler()` switched from `CLAMP_TO_EDGE` to `CLAMP_TO_BORDER` with `VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE`, matching `SHADOWMAP_SAMPLER` in all world FX resources.
+  3. **FX sampler clobbering (`kit/dx/d3dx9.cpp`)**: `sampler_texture()` now returns `bool` and `bind_constants()` leaves `pl.sampler_tex[stage]` intact when a sampler block has no `Texture = <param>` state (e.g. `IDI_WORLDREFLECT_FX.MISCMAP2_SAMPLER` and `IDI_VISUALTREATMENT_FX` misc samplers).
+  4. **Scratchpad collision corrupting `D3DRS_DEPTHBIAS` (`native/redux_config.h`, `game.toml`)**: `SLOT_SHADOW_DEPTH_BIAS` moved from `0x00a1edd0` (colliding with 48-byte `SLOT_MANUF_STR` written by `ManufacturerHook 0x00581790`) to unused `0x00a1ee90` (above `SLOT_VEC_SCRATCH`), preventing car manufacturer strings from zeroing (`"BMW"`) or exploding (`"FIAT"`, `"TOYOTA"`, `"LEXUS"`) dynamic shadow bias.
+  5. **Culling masks, `RestoreShaders`, `REFLECTEDTEX` guard, and VT-off ToD curve (`game.toml`, `native/overrides.h`, `native/redux_visuals.c`)**: restored `0x006bff1f` to `PUSH 0x600`, removed the erroneous `0x006bffa1` (`PUSH 0x6102`) patch on shadow map view `0x919c70` (restoring vanilla `PUSH 0x4100`), added `NFSMWHDReflections` `RestoreShaders = 1` (`0x006dabd6: JMP 0x006dabfc`) with its companion `native_006d71f0` hook (zeroing `0x00982a6c` `REFLECTEDTEX` when `view_mode != 1`), and added `NextGenGraphics`'s `0x00769618: NOP` so toggling VisualTreatment OFF keeps the consistent ToD lighting curve.
+  6. **VT-off mirror alpha mask & `FE_SHADOW_BYTE` (`native/redux_visuals.c`)**: `native_006e6e40` now runs `reapply_mirror_alpha_mask_bound()` (binding `mir_surf` as RT0 with DS=0 and restoring/releasing prior RT0/DS) when VisualTreatment is OFF as well as ON; removed spurious writes to `0x008fae44` (alpha-blended backface-culling flag, default `1`).
+- **Verification**:
+  - `tools/build.py --regenerate --jobs 16` + `--target smoke --jobs 16`: exit `0`, `36,384/36,391` functions (`41,905` entry points, `505/506` jump tables, `0` failures, `0` unmodelled, `0` recovery errors, `0` table gaps). `build/package/SpeedRecomp/SpeedRecomp` rebuilt cleanly.
+  - `.venv/bin/python -m pytest -q tests`: `10 passed in 0.04s`.
+  - `ctest --test-dir build/cmake/linux -R "d3d9_raster_tests|pad_tests|keypad_tests|controls_tests" --output-on-failure`: `4/4` passed (`0.28s`).
+  - Smoke Run 1 (user `g_ShadowDetail=1` registry, AE86 starting grid): `RUN1_RC=0`, `guest exit code: 0`, `(4,4,5): 102`, `(4,4,6): 23` (down from 59k–178k pixels), soft semi-transparent textured road shadows, rounded rearview mirror, crisp chevron reflections on roof.
+  - Smoke Run 2 (`g_ShadowDetail=2`, `g_FSAALevel=0`, `g_RoadReflectionEnable=3`, Custom Race #1, VT ON & VT OFF, `RECOMP_GPU_VALIDATE=1`): `RUN2_RC=0`, **`0` `VUID-` errors**, `faults=0`, `guest exit code: 0`, `undeliverable calls: none`, `(4,4,5)=4` (VT ON) / `11` (VT OFF), `(26,14,7)=0` (both), visible dynamic Civic shadow over cracked asphalt, rounded mirror corners in both VT ON and VT OFF.
+  - Smoke Run 3 (`g_ShadowDetail=1`, `RECOMP_D3D9_PROBE_DUMPS=1`, Lexus IS300 starting grid): `RUN3_RC=0`, `faults=0`, `guest exit code: 0`, `undeliverable calls: none`, `(4,4,5)=6`, `0` `watersea`/`world_fixed` draws in `rt 149` (road reflection), `rt 136` (envmap), and `rt 154` (mirror); `rt 106` contains only vanilla `PUSH 0x4100` shadow casters (`173` `IDI_WORLDNOFOG_FX`, `141` `IDI_CAR_SHADOW_MAP_FX`, `31` `IDI_SHADOW_MAP_MESH_FX`, `4` `world_fixed`).
+
 #### 2026-12-21: Startup fullscreen, HD rearview mirror, 4096² shadow viewport/bias fixes, native FFmpeg VP6 FMVs
 
 Addressed real playtest feedback against `/mnt/Dados-SSD/Games/NFSMW-Redux/speed.exe.bak`

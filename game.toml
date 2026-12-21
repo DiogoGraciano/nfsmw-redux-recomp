@@ -196,15 +196,18 @@ instruction_patches = [
     { at = 0x006bfe57, text = "PUSH 0x6002" },
     { at = 0x006bfebc, text = "PUSH 0x6002" },
     { at = 0x006bfef7, text = "NOP" },
-    { at = 0x006bff1f, text = "PUSH 0x6102" },
-    { at = 0x006bffa1, text = "PUSH 0x6102" },
+    { at = 0x006bff1f, text = "PUSH 0x600" },
     { at = 0x006db5ab, text = "NOP" },
     { at = 0x006de508, text = "NOP" },
-    # WidescreenFix ShadowsFix, ImproveShadowLOD, and scaled depth bias (SLOT_SHADOW_DEPTH_BIAS=0x00a1edd0).
+    # NFSMWHDReflections RestoreShaders = 1: keep full world/reflect shaders in non-main views.
+    { at = 0x006dabd6, text = "JMP 0x006dabfc" },
+    # NextGenGraphics: keep consistent ToD lighting curve when VisualTreatment is toggled OFF.
+    { at = 0x00769618, text = "NOP" },
+    # WidescreenFix ShadowsFix, ImproveShadowLOD, and scaled depth bias (SLOT_SHADOW_DEPTH_BIAS=0x00a1ee90).
     { at = 0x006de377, text = "NOP" },
     { at = 0x006de379, text = "MOV dword ptr [0x00982ba8],0x0" },
     { at = 0x006e5173, text = "PUSH 0x0" },
-    { at = 0x006e54e1, text = "FLD float ptr [0x00a1edd0]" },
+    { at = 0x006e54e1, text = "FLD float ptr [0x00a1ee90]" },
     # NFSMW_XenonEffects: expanded effect/particle pool allocations (0x400 -> 0x408).
     { at = 0x0075e6fb, text = "PUSH 0x408" },
     { at = 0x0075e765, text = "PUSH 0x408" },
@@ -307,7 +310,7 @@ data_seeds = [
     { addr = 0x00a1edc4, value = 25 },          # SLOT_CAR_LIMIT (PurchasedCarLimit)
     { addr = 0x00a1edc8, float = 1.0 },         # SLOT_MIN_HEAT
     { addr = 0x00a1edcc, value = 3 },           # SLOT_EO_FLAGS (bit0=heat_override, bit1=rumble)
-    { addr = 0x00a1edd0, float = 4.0 },         # SLOT_SHADOW_DEPTH_BIAS (scaled by native_006bd7c0)
+    { addr = 0x00a1ee90, float = 4.0 },         # SLOT_SHADOW_DEPTH_BIAS (scaled by native_006bd7c0)
 ]
 entry_points = [
     # NISActivity::OnTask (hooked by core.nfsmw; Ghidra 12.2 left it as a block).
