@@ -1,0 +1,304 @@
+/* redux_config.h - shared configuration, scratchpad slots, and guest helpers
+ * for NFSMW Redux native C modules.
+ *
+ * All scratchpad addresses live strictly inside 0x00a1ed80..0x00a1eeff
+ * (verified zero-filled .rsrc padding after STREAM_RING and before the
+ * animation_counter sentinel at 0x00a1ef00). */
+#ifndef NFSMW_REDUX_CONFIG_H
+#define NFSMW_REDUX_CONFIG_H
+
+#include "funcs.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* ---- Scratchpad slots (0x00a1ed80..0x00a1eeff) --------------------------- */
+#define SLOT_CAR_COUNT       0x00a1ed80u /* u32: CarTypeInfo entry count (default 84) */
+#define SLOT_CAR_ARRAY_BYTES 0x00a1ed84u /* u32: CarCount * 0xD0 (default 0x4440) */
+#define SLOT_MOTION_BLUR_AMT 0x00a1ed88u /* f32: MotionBlurAmount (default 0.5) */
+#define SLOT_REDUX_FLAGS     0x00a1ed8cu /* u32: bitmask synced with core.nfsmw */
+#define SLOT_SHADOW_RES      0x00a1ed90u /* u32: shadow map dimension (default 4096) */
+#define SLOT_TIME_OF_DAY     0x00a1ed94u /* f32: -1 = game default, 0..1 override */
+#define SLOT_GAMEPAD_ICONS   0x00a1ed98u /* u32: 0=none, 1=xbox, 2=playstation */
+#define SLOT_RAIN_SCALE      0x00a1ed9cu /* f32: RainDropletsScale (default 0.5) */
+#define SLOT_NOS_TRAIL_LEN   0x00a1eda0u /* f32: CustomNOSTrailLength (default 0.25) */
+#define SLOT_NOS_TRAIL_POS   0x00a1eda4u /* f32: NOSTrailPositionScalar (default 0.3) */
+#define SLOT_REFL_ROAD_W     0x00a1eda8u /* u32: road reflection width */
+#define SLOT_REFL_ROAD_H     0x00a1edacu /* u32: road reflection height */
+#define SLOT_REFL_VEH_RES    0x00a1edb0u /* u32: vehicle reflection size */
+#define SLOT_REFL_MIRROR_W   0x00a1edb4u /* u32: rearview mirror width */
+#define SLOT_REFL_MIRROR_H   0x00a1edb8u /* u32: rearview mirror height */
+#define SLOT_DEADZONE_PCT    0x00a1edbcu /* u32: left stick deadzone % (0..50) */
+#define SLOT_STR_SCRATCH     0x00a1ee00u /* 128-byte guest string scratch */
+#define SLOT_VEC_SCRATCH     0x00a1ee80u /* 16-byte guest D3DXVECTOR4 scratch */
+
+#define REDUX_FLAG_HD_REFLECTIONS   (1u << 0)
+#define REDUX_FLAG_FE_SHADOWS       (1u << 1)
+#define REDUX_FLAG_HD_TEXTURES      (1u << 2)
+#define REDUX_FLAG_VISUAL_TREATMENT (1u << 3)
+#define REDUX_FLAG_XENON_EFFECTS    (1u << 4)
+#define REDUX_FLAG_FMV_STRETCH      (1u << 5)
+#define REDUX_FLAG_MOD_OVERRIDE     (1u << 6)
+
+/* ---- Verified game globals / vtable offsets ------------------------------ */
+#define REDUX_D3D_DEVICE_PTR     0x00982bdcu
+#define REDUX_CURRENT_SHADER_PTR 0x00982c80u
+#define REDUX_SHADER_LIST_ADDR   0x0093de78u
+#define REDUX_SHADER_LIST_COUNT  31u
+#define REDUX_SHADER_TABLE_OFF   0x44u
+#define REDUX_SHADER_EFFECT_OFF  0x48u
+#define REDUX_RET_SITE           0x006de3cbu
+
+#define FX_VT_GET_PARAM_BY_NAME 0x24u
+#define FX_VT_GET_PARAM_BY_SEM  0x28u
+#define FX_VT_SET_INT           0x68u
+#define FX_VT_SET_FLOAT         0x78u
+#define FX_VT_SET_VECTOR        0x88u
+#define FX_VT_SET_TEXTURE       0xd0u
+
+/* ---- Kit runtime/GPU exports --------------------------------------------- */
+extern const char *recomp_game_dir(void);
+extern int recomp_host_key_down(uint32_t vk);
+extern void host_pad_set_deadzone(float dz);
+extern uint32_t d3d9_create_host_texture_2d(uint32_t dev_guest_ptr, uint32_t width,
+                                            uint32_t height, uint32_t levels, uint32_t d3dfmt,
+                                            const uint8_t *const *mip_bytes,
+                                            const uint32_t *mip_pitches,
+                                            const uint32_t *mip_sizes);
+extern void d3d9_release_host_texture(uint32_t tex_guest_ptr);
+
+/* ---- UnlimiterData sub-tables -------------------------------------------- */
+#define REDUX_MAX_MANUF      128
+#define REDUX_MAX_COP_STR    64
+#define REDUX_MAX_BONUS_CARS 64
+#define REDUX_MAX_FNG_FIXES  32
+#define REDUX_MAX_RIM_BRANDS 64
+
+typedef struct {
+    int id;
+    char name[48];
+} ReduxManufEntry;
+
+typedef struct {
+    char pvehicle[32];
+    char string_label[48];
+    uint32_t pvehicle_hash;
+} ReduxCopStrEntry;
+
+typedef struct {
+    char preset[48];
+    uint32_t car_record_id;
+    uint32_t category;
+    int ce_only;
+    int unlock_type;
+    int blacklist;
+} ReduxBonusCarEntry;
+
+typedef struct {
+    char fng_name[48];
+    char prefix[32];
+    int count;
+} ReduxFngFixEntry;
+
+typedef struct {
+    char brand[32];
+    char string_label[48];
+    char texture[48];
+    int no_rim_size;
+} ReduxRimBrandEntry;
+
+typedef struct {
+    int loaded;
+    int generation;
+
+    /* NFSMostWanted.WidescreenFix.ini */
+    int wsf_fmv_mode;
+    int wsf_improve_gamepad;
+    float wsf_left_stick_deadzone;
+    int wsf_force_high_spec_audio;
+    int wsf_shadows_res;
+    int wsf_shadows_fix;
+    int wsf_improve_shadow_lod;
+    int wsf_auto_scale_shadows;
+    float wsf_rain_droplets_scale;
+    int wsf_disable_motion_blur;
+    int wsf_fix_nos_trail_len;
+    float wsf_nos_trail_len;
+    int wsf_fix_nos_trail_pos;
+    float wsf_nos_trail_pos;
+
+    /* NFSMWUnlimiterSettings.ini */
+    int unl_replacement_model;
+    int unl_traffic_car_count;
+    int unl_manufacturer_hook;
+    int unl_extra_customization;
+    int unl_my_cars_backroom;
+    int unl_cop_destroyed_hook;
+    int unl_random_parts_hook;
+    int unl_bonus_cars_hook;
+    int unl_disappearing_wheels_fix;
+    int unl_secondary_logo_fix;
+    int unl_addon_cops_damage_fix;
+    int unl_cs_opponent_name_fix;
+    int unl_paint_menu_fix;
+    int unl_fng_fix;
+    int unl_expand_memory_pools;
+    int unl_force_stock_parts_ai;
+
+    /* NFSMWGraphicsSettings.ini */
+    int gfx_override_settings;
+    int gfx_override_vt;
+    int gfx_override_other;
+    int gfx_vk_toggle_vt;
+    int gfx_vk_reload;
+    int gfx_tex_filtering;
+    int gfx_vsync;
+    int gfx_world_lod;
+    int gfx_road_refl_detail;
+    int gfx_shadow_detail;
+    int gfx_car_geo_detail;
+    int gfx_car_refl_detail;
+    int gfx_car_refl_update_rate;
+    int gfx_rain_effect;
+    int gfx_overbright;
+    int gfx_visual_treatment;
+    float gfx_vt_red;
+    float gfx_vt_green;
+    float gfx_vt_blue;
+    float gfx_vt_color_bloom;
+    float gfx_vt_saturation;
+    float gfx_vt_black_bloom;
+    float gfx_undercar_shadow_darkness;
+
+    /* NFSMWMotionBlurControllerSettings.ini */
+    float mb_amount;
+    float mb_min_speed;
+
+    /* NFSMWHDReflections.ini */
+    int refl_hd;
+    int refl_old_gpu;
+    float refl_vehicle_scale;
+    float refl_road_scale;
+    float refl_mirror_scale;
+    int refl_improve_lod;
+    int refl_force_mirror;
+    int refl_restore_vt;
+    int refl_restore_shaders;
+    int refl_restore_shadows;
+    int refl_restore_details;
+    int refl_restore_bfc;
+    int refl_restore_water;
+    int refl_remove_lastgen;
+    int refl_optimize_dist;
+    float refl_vehicle_brightness;
+    int refl_disable_bfc;
+
+    /* NFSMWFEShadows.ini */
+    int fe_render_world_shadows;
+    int fe_render_car_shadows;
+    int fe_disable_shadows_on_cars;
+    int fe_restore_shadows;
+
+    /* NFSMW_XenonEffects.ini */
+    int xenon_contrails;
+    int xenon_nis_contrails;
+    float xenon_contrail_speed;
+    float xenon_contrail_min_intensity;
+    float xenon_contrail_max_intensity;
+    float xenon_spark_intensity;
+    int xenon_max_particles;
+    int xenon_effect_list_size;
+
+    /* NFSMWExtraOptionsSettings.ini */
+    int eo_vk_heat_hack;
+    int eo_vk_change_heat;
+    int eo_vk_toggle_cops;
+    int eo_vk_cop_lights;
+    int eo_vk_headlights;
+    int eo_vk_freeze_car;
+    int eo_vk_freeze_cam;
+    int eo_vk_unlock_all;
+    int eo_vk_autodrive;
+    int eo_unlock_all;
+    int eo_heat_override;
+    int eo_min_heat;
+    int eo_max_heat;
+    int eo_force_black_edition;
+    int eo_unlock_burger_king;
+    int eo_no_rev_limiter;
+    int eo_purchased_car_limit;
+    int eo_force_car_lod;
+    int eo_force_tire_lod;
+    int eo_show_special_vinyls;
+    float eo_sb_recharge_time;
+    float eo_sb_recharge_speed;
+    float eo_sb_mass_mult;
+    float eo_world_anim_speed;
+    float eo_car_select_steer_angle;
+    float eo_rain_amount;
+    float eo_road_refl_amount;
+    float eo_rain_size;
+    float eo_rain_intensity;
+    float eo_rain_crossing;
+    float eo_rain_speed;
+    float eo_rain_gravity;
+
+    /* NFSMWRaceFixesSettings.ini */
+    int rf_mode_select_hook;
+    int rf_track_options_hook;
+    int rf_challenge_series_fixes;
+    int rf_lan_fixes;
+
+    /* UnlimiterData counts and tables */
+    int manuf_count;
+    ReduxManufEntry manufs[REDUX_MAX_MANUF];
+    int cop_str_count;
+    ReduxCopStrEntry cop_strs[REDUX_MAX_COP_STR];
+    int bonus_car_count;
+    ReduxBonusCarEntry bonus_cars[REDUX_MAX_BONUS_CARS];
+    int fng_fix_count;
+    ReduxFngFixEntry fng_fixes[REDUX_MAX_FNG_FIXES];
+    int rim_brand_count;
+    ReduxRimBrandEntry rim_brands[REDUX_MAX_RIM_BRANDS];
+    int car_ini_count;
+} ReduxConfig;
+
+typedef struct {
+    uint32_t r[8];
+    uint32_t eip;
+    uint32_t flags[7];
+} ReduxCpuState;
+
+const ReduxConfig *redux_config_get(void);
+void redux_config_reload(void);
+int redux_flag_enabled(uint32_t bit, int ini_default);
+int redux_path_join(char *out, size_t out_sz, const char *base, const char *rel);
+
+/* Pure C11 string/memory/hash helpers */
+int redux_ieq(const char *a, const char *b);
+uint32_t redux_bstring_hash(const char *s);
+void redux_write_guest_cstr(uint32_t addr, const char *s, size_t max_len);
+void redux_read_guest_cstr(uint32_t addr, char *out, size_t max_len);
+float redux_rd_f32(uint32_t addr);
+void redux_wr_f32(uint32_t addr, float v);
+uint32_t redux_f32_bits(float v);
+
+/* Guest CPU save/restore and call wrappers */
+void redux_save_cpu(const X86 *c, ReduxCpuState *s);
+void redux_restore_cpu(X86 *c, const ReduxCpuState *s);
+void redux_call_cdecl4(X86 *c, uint32_t fn_addr, uint32_t ret_site, const char *path);
+
+uint32_t redux_fx_get_param(X86 *c, uint32_t fx, uint32_t vt_off, const char *name);
+void redux_fx_set_int(X86 *c, uint32_t fx, uint32_t handle, uint32_t val);
+void redux_fx_set_float(X86 *c, uint32_t fx, uint32_t handle, float val);
+void redux_fx_set_vec4(X86 *c, uint32_t fx, uint32_t handle, const float v[4]);
+void redux_fx_set_texture(X86 *c, uint32_t fx, uint32_t handle, uint32_t tex_guest_ptr);
+
+/* Subsystem entry points wired from redux_fixes.c / redux_textures.c */
+void redux_extra_options_apply_startup(void);
+void redux_extra_options_tick(X86 *c);
+void redux_visuals_apply_startup(void);
+void redux_visuals_frame_tick(X86 *c);
+void redux_textures_init(void);
+
+#endif

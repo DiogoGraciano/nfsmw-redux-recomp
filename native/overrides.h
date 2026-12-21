@@ -21,12 +21,15 @@
 #define FN_0064cf00 native_0064cf00 /* bThreadYield: the scheduler's limiter */
 #define FN_006e7220 native_006e7220 /* the frame's Present */
 
-/* Redux native fixes and limit-adjuster hooks (native/redux_fixes.c). */
+/* Redux native fixes, limits, visuals, and 64-bit texture loader (native/redux_*.c). */
 #define FN_00501640 native_00501640 /* eModel::ReplaceLightMaterial null-this guard */
 #define FN_00756a90 native_00756a90 /* LoaderCarInfo: dynamic CarCount for Unlimiter */
-#define FN_00503380 native_00503380 /* SpeedReflect: extra WHEELS/UNIVERSAL streaming packs */
+#define FN_00503380 native_00503380 /* SpeedReflect + Redux startup + extra TPKs */
 #define FN_00585d60 native_00585d60 /* NFSMWHDContentSupport: HDFontSupport (text) */
 #define FN_006d1260 native_006d1260 /* NFSMWHDContentSupport: HDFontSupport (quad UV) */
-#define FN_006d6cf0 native_006d6cf0 /* NextGenGraphics: Next Gen Shader Values + COLORWRITEMODE sync */
+#define FN_006c8770 native_006c8770 /* CreateShadowMap: scalable 512..8192 (4096^2 default) */
+#define FN_006c6cc0 native_006c6cc0 /* RetouchGraphics v9 diffuse texture bind */
+#define FN_006c6d10 native_006c6d10 /* RetouchGraphics v9 multi-slot texture bind */
+#define FN_006d6cf0 native_006d6cf0 /* NextGenShaderValues + GenericTextures + frame ticks */
 
 #endif

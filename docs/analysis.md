@@ -132,6 +132,93 @@ see the section below once a run has been recorded.
 
 Recorded runs of the pipeline against this executable, newest first.
 
+#### 2026-12-20: Phases 2-4 complete (native Redux modules, 4K shadows, Retouch Graphics v9, clean teardown, 5/5 quick-race)
+
+All remaining Redux layers were implemented cleanly without touching the
+read-only `/mnt/Dados-SSD/Games/NFSMW-Redux` installation (`speed.exe.bak`,
+SHA-256 `0c5675a0...`), regenerated (`36,384/36,391` functions, `41,905` entry
+points, `505/506` jump tables, `0` recovery errors), and verified on Linux
+(`AMD Radeon RX 6750 XT`, RADV Vulkan 1.4):
+
+- **Verified `speed.exe.bak` addresses & patches (`game.toml`, `native/`)**:
+  - `LoadSettings` (`0x006c1c00`) graphics globals: `0x009017b8`
+    `g_CarEnvironmentMapEnable`, `0x009017bc` `g_CarEnvironmentMapUpdateData`,
+    `0x009017d4` `g_RoadReflectionEnable`, `0x009017dc` `g_MotionBlurEnable`,
+    `0x009017ec` `g_ParticleSystemEnable`, `0x009017f4` `g_WorldLodLevel`,
+    `0x009017f8` `g_CarLodLevel`, `0x009017fc` `g_OverBrightEnable`,
+    `0x00901808` `g_FSAALevel`, `0x00901810` `g_RainEnable`,
+    `0x00901818` `g_TextureFiltering`, `0x0090181c` `g_RacingResolution`,
+    `0x00901824` `g_VSyncOn`, `0x00901828` `g_VisualTreatment`,
+    `0x00901830` `g_ShadowDetail`.
+  - Instruction patches verified on `speed.exe.bak` boundaries:
+    `0x006c313b`/`0x006c3163` (`SAR`), `0x006dbd44`/`54`/`64`/`72` (`FMUL`),
+    `0x006dbe78`/`7a` (`PUSH 1`/`2`), `0x006df1d2` (`JMP`),
+    `0x006bcdee`/`f4` (`MOV EDI/ESI`), `0x006bfe57`/`bc` (`PUSH 0x6002`),
+    `0x006bff1f` (`PUSH 0x600`), `0x0075e6fb`/`765` (`PUSH 0x408`).
+  - `native/redux_config.{h,c}` parses 14 INI files including 5
+    `UnlimiterData/_*.ini` tables (`Manufs=128`, `CopStr=11`, `Bonus=30`,
+    `FNG=14`, `Rims=31`) using scratchpad `0x00a1ed80..0x00a1eeff`.
+  - `native/redux_extra_options.c` applies `NFSMWExtraOptionsSettings.ini`
+    (`0x00901ae4..0x00905e20`, `0x00903384/88`, `F5` `0x00926124`) and syncs
+    gamepad deadzone via `host_pad_set_deadzone()`.
+  - `native/redux_visuals.c` hooks `CreateShadowMap` (`0x006c8770`) for
+    `4096x4096` `D24S8` shadows (`depth mode=1 fmt=0x4b`), applies
+    `NFSMWGraphics` (`0x00982af0`), `MotionBlurController` (`0.50/25.0`),
+    `BloomResIncreaser` (`2x`, `320x240`), `HDReflections`
+    (`road=640x360 veh=256 mirror=512x252`), and `FEShadows`.
+  - `native/redux_textures.c` indexes **644 unique `gameId`s** from
+    `Retouch Graphics v9/TexturePackInfo.json` (674 raw entries, 30 duplicates),
+    decodes DDS (`DXT1/3/5/BGRA/RGBA/RGB24`) and PNG (via `recomp_miniz`) into
+    64-bit host Vulkan textures (`d3d9_create_host_texture_2d()`), loads
+    `GenericTextures` (`SFX_WAVES_NORM.dds`, `2DNOISE.png`,
+    `WATER_R0_NORMAL.png`), hooks `0x006c6cc0`/`0x006c6d10`, and updates
+    `NextGenShaderValues`/`TimeOfDaySlider` in `0x006d6cf0`.
+  - `mods/core/nfsmw/{mod.toml,nfsmw.c}` adds 10 live-synced F10 Redux
+    settings (`0x00a1ed8c..0x00a1edbc`), `FMVWidescreenMode` 0/1/2, and fresh
+    profile defaults (`g_ShadowDetail=2`, `g_RoadReflectionEnable=3`,
+    `g_CarEnvironmentMapEnable=1`).
+- **Kit extensions & concurrency/teardown fixes**:
+  - `kit/dx/` + `kit/host/gpu/vulkan/d3d9_vulkan.cpp` + `d3d9_shadergen.cpp`:
+    added `b0..b15` bool registers (`vs_bool_mask`/`ps_bool_mask`, WGSL `u32()`
+    cast), `d3d9_create_host_texture_2d()` / `d3d9_release_host_texture()` with
+    `imports_cs_drain()`, and `~VkRenderer()`.
+  - `kit/runtime/imports_cs.{h,cpp}`: added `imports_cs_shutdown()` (fixing
+    `pthread_cond_destroy` exit hang in `pop_smoke`), called before
+    `host_d9_shutdown()` in `smoke_main.cpp` and `sdl/main.cpp`.
+  - `kit/host/smoke_main.cpp` + `kit/host/gpu/d3d9_host.cpp`: added
+    `imports_cs_drain()` in `write_dump()` and serialized `RenderThread`
+    producers with `producer_m_` (ordered before `m_`) while keeping `filling_`
+    non-null inside `hand_over()`, fixing the `host_d9_draw+0x42` null
+    dereference race.
+  - `kit/host/performance_overlay.{h,cpp}`, `kit/host/controls/overlay.{h,cpp}`,
+    `kit/host/present_thread.cpp`, `kit/host/sdl/main.cpp`: released overlay
+    GPU textures and cleared `Service::device` inside `host_present_stop()`
+    before `g_gpu.reset()`, fixing the `SpeedRecomp` exit-time `SIGSEGV`.
+- **Verification results**:
+  - `pytest -q tests`: `10 passed in 0.04s`.
+  - `tools/test.py`: `693 passed, 3 skipped in 31.12s`.
+  - **5/5 consecutive `smoke/quick-race.script`** (`build/verify-5x-final/`):
+    all 5 `RC=0`, `41 of 41 steps`, `presented 1.000`, `faults=0`,
+    `guest exit code: 0`, `undeliverable calls: none`. Run 5
+    (`RECOMP_D3D9_STATS=1`): `118.0-120.2 fps`, `gpu 5.02-5.95 ms/frame`,
+    `game thread 4.87-5.60 ms/frame`, `waited 0.00 ms/frame`, `19.6M+` draw
+    calls, `2.00 syncs/frame (0.29-0.46 ms)`.
+  - `RECOMP_GPU_VALIDATE=1 smoke/quick-race.script` (`build/verify-val-final/`):
+    `VAL_RC=0`, **`0` `VUID-` errors**, `41 of 41 steps`, `14668` presented
+    frames, `presented 1.000`, `faults=0`, `undeliverable calls: none`.
+    Confirmed `CreateShadowMap: 4096x4096`, `LoaderCarInfo CarCount=160`,
+    `RetouchGraphics` 644 indexed & 100+ DDS uploaded, `GenericTextures` 3/3 ok,
+    `SpeedReflect` 5 tex + 5 geo packs, `XenonEffects`, `GamepadIcons`.
+  - `smoke/pad-race.script` (`build/verify-pad/`): `PAD_RC=0`, `58/58` steps,
+    `17,574` frames, `17,819` audio plays, `faults=0`.
+  - `RECOMP_GPU_VALIDATE=1 smoke/title-to-menu.script`
+    (`build/verify-teardown-val/`): `TTM_VAL_RC=0`, **`0` `VUID-` errors**,
+    `guest exit code: 0`, `all expectations met`.
+  - Live windowed `./run-redux.sh` (`build/verify-live-final.log`, `SIGTERM`
+    after 15s): **`LIVE_RC=0`**, no `SIGSEGV`/backtrace, swapchain `1280x960`
+    `199.92 Hz`, `guest exit code: 0`, `undeliverable calls: none`,
+    `audio sink: 693 pulls, 0 late (>1.5 periods), 0 starved, max gap 21.4 ms, max render 0.2 ms, period 21.3 ms, ahead 2048 frames, 0 stream gaps`.
+
 #### 2026-12-20: Linux Vulkan bring-up of NFSMW Redux (`speed.exe.bak`) through menus, showroom and 3D race
 
 Verified on Linux `7.3.9-1-cachyos` (AMD Radeon RX 6750 XT, `RADV NAVI22`,

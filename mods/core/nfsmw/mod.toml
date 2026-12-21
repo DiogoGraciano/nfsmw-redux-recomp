@@ -25,3 +25,13 @@ fe_scale = { type = "int", default = 100, min = 50, max = 150, label = "Front en
 frame_pacing = { type = "bool", default = true, label = "Even frame pacing (one tick a frame)" }
 tick_timing = { type = "bool", default = true, label = "Keep 60 Hz timing at other simulation rates" }
 stream_ahead = { type = "bool", default = false, label = "Prefetch world sections ahead (web streaming)" }
+fmv_widescreen = { type = "int", default = 2, min = 0, max = 2, label = "FMV widescreen (0 4:3, 1 cropped, 2 stretch)" }
+shadow_res = { type = "int", default = 4096, min = 512, max = 8192, label = "Shadow map resolution (px)" }
+hd_reflections = { type = "bool", default = true, label = "HD reflections (road, vehicle, mirror)" }
+fe_shadows = { type = "bool", default = true, label = "Front-end showroom shadows" }
+hd_textures = { type = "bool", default = true, label = "Retouch Graphics v9 HD textures (64-bit Vulkan)" }
+visual_treatment = { type = "bool", default = true, label = "Redux visual treatment shader" }
+xenon_effects = { type = "bool", default = true, label = "Xenon effects (contrails, sparks)" }
+time_of_day = { type = "int", default = -1, min = -1, max = 100, label = "Time of day override (-1 game, 0..100)" }
+gamepad_icons = { type = "int", default = 1, min = 0, max = 2, label = "Gamepad icons (0 off, 1 Xbox, 2 PlayStation)" }
+stick_deadzone = { type = "int", default = 10, min = 0, max = 50, label = "Left stick deadzone (%)" }

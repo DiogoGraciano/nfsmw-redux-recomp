@@ -169,6 +169,19 @@ POP_MOD_DECLARE_ABI();
 #define STREAM_RING_TAIL 0x00a1eb74u
 #define STREAM_RING 0x00a1ec00u
 #define STREAM_RING_SIZE 32u
+/* Redux scratchpad slots (0x00a1ed80..0x00a1edbf, shared with native/redux_*.c). */
+#define SLOT_REDUX_FLAGS            0x00a1ed8cu
+#define SLOT_SHADOW_RES             0x00a1ed90u
+#define SLOT_TIME_OF_DAY            0x00a1ed94u
+#define SLOT_GAMEPAD_ICONS          0x00a1ed98u
+#define SLOT_DEADZONE_PCT           0x00a1edbcu
+#define REDUX_FLAG_HD_REFLECTIONS   (1u << 0)
+#define REDUX_FLAG_FE_SHADOWS       (1u << 1)
+#define REDUX_FLAG_HD_TEXTURES      (1u << 2)
+#define REDUX_FLAG_VISUAL_TREATMENT (1u << 3)
+#define REDUX_FLAG_XENON_EFFECTS    (1u << 4)
+#define REDUX_FLAG_FMV_STRETCH      (1u << 5)
+#define REDUX_FLAG_MOD_OVERRIDE     (1u << 6)
 #define HOOK_SLOTS 24
 
 static const PopModApi *g_api;
@@ -352,6 +365,17 @@ static void load_settings(const PopModApi *api, pop_cpu_v1 *cpu, PopHookInvocati
                 index = i;
     }
     api->guest_write_u32(api, RESOLUTION_INDEX, (uint32_t)index);
+    /* Fresh profiles without saved registry keys default to 0, which skips
+     * CreateShadowMap (0x006bd7c0 checks g_ShadowDetail > 0). Enable them so
+     * Redux's 4096^2 shadow map and HD reflections initialize on first boot. */
+    if (setting("shadow_res", 4096) >= 1024 && get_u32(0x00901830u) == 0u)
+        api->guest_write_u32(api, 0x00901830u, 2u); /* g_ShadowDetail */
+    if (setting("hd_reflections", 1)) {
+        if (get_u32(0x009017d4u) == 0u)
+            api->guest_write_u32(api, 0x009017d4u, 3u); /* g_RoadReflectionEnable */
+        if (get_u32(0x009017b8u) == 0u)
+            api->guest_write_u32(api, 0x009017b8u, 1u); /* g_CarEnvironmentMapEnable */
+    }
 }
 
 /* The option's labels: the game has strings for its own six sizes only. */
@@ -409,19 +433,69 @@ static void apply_resolution(uint32_t w, uint32_t h) {
     if (g_fe_scale > fe)
         g_fe_scale = fe;
     {
-        /* 0.5 is the 4:3 frame's half size; the screen is aspect / (4/3) of
-         * that wide and the picture 1 / FMV_PICTURE_HEIGHT of it tall. */
-        float s = g_aspect / (4.0f / 3.0f);
-        if (s > 1.0f / FMV_PICTURE_HEIGHT)
-            s = 1.0f / FMV_PICTURE_HEIGHT;
-        if (s < 1.0f)
-            s = 1.0f;
-        put_float(SLOT_FMV_BOTTOM, 0.5f * s);
-        put_float(SLOT_FMV_RIGHT, 0.5f * s);
-        put_float(SLOT_FMV_TOP, -0.5f * s);
-        put_float(SLOT_FMV_LEFT, -0.5f * s);
+        /* FMVWidescreenMode: 0 = 4:3 original, 1 = cropped, 2 = stretched fullscreen. */
+        int64_t fmv_mode = setting("fmv_widescreen", 2);
+        float sx = 1.0f, sy = 1.0f;
+        if (fmv_mode == 2) {
+            float ratio = g_aspect / (4.0f / 3.0f);
+            sx = ratio > 1.0f ? ratio : 1.0f;
+            sy = 1.0f;
+        } else if (fmv_mode == 1) {
+            float s = g_aspect / (4.0f / 3.0f);
+            if (s > 1.0f / FMV_PICTURE_HEIGHT)
+                s = 1.0f / FMV_PICTURE_HEIGHT;
+            if (s < 1.0f)
+                s = 1.0f;
+            sx = s;
+            sy = s;
+        }
+        put_float(SLOT_FMV_BOTTOM, 0.5f * sy);
+        put_float(SLOT_FMV_RIGHT, 0.5f * sx);
+        put_float(SLOT_FMV_TOP, -0.5f * sy);
+        put_float(SLOT_FMV_LEFT, -0.5f * sx);
     }
     g_hud_dirty = 1;
+}
+
+static void sync_redux_settings(void) {
+    uint32_t flags = REDUX_FLAG_MOD_OVERRIDE;
+    if (setting("hd_reflections", 1))
+        flags |= REDUX_FLAG_HD_REFLECTIONS;
+    if (setting("fe_shadows", 1))
+        flags |= REDUX_FLAG_FE_SHADOWS;
+    if (setting("hd_textures", 1))
+        flags |= REDUX_FLAG_HD_TEXTURES;
+    if (setting("visual_treatment", 1))
+        flags |= REDUX_FLAG_VISUAL_TREATMENT;
+    if (setting("xenon_effects", 1))
+        flags |= REDUX_FLAG_XENON_EFFECTS;
+    if (setting("fmv_widescreen", 2) == 2)
+        flags |= REDUX_FLAG_FMV_STRETCH;
+    g_api->guest_write_u32(g_api, SLOT_REDUX_FLAGS, flags);
+
+    int64_t sh_res = setting("shadow_res", 4096);
+    if (sh_res < 512)
+        sh_res = 512;
+    if (sh_res > 8192)
+        sh_res = 8192;
+    g_api->guest_write_u32(g_api, SLOT_SHADOW_RES, (uint32_t)sh_res);
+
+    int64_t tod = setting("time_of_day", -1);
+    put_float(SLOT_TIME_OF_DAY, tod < 0 ? -1.0f : (float)tod * 0.01f);
+
+    int64_t icons = setting("gamepad_icons", 1);
+    if (icons < 0)
+        icons = 0;
+    if (icons > 2)
+        icons = 2;
+    g_api->guest_write_u32(g_api, SLOT_GAMEPAD_ICONS, (uint32_t)icons);
+
+    int64_t dz = setting("stick_deadzone", 10);
+    if (dz < 0)
+        dz = 0;
+    if (dz > 50)
+        dz = 50;
+    g_api->guest_write_u32(g_api, SLOT_DEADZONE_PCT, (uint32_t)dz);
 }
 
 static void resolution(const PopModApi *api, pop_cpu_v1 *cpu, PopHookInvocation *inv, void *user) {
@@ -692,9 +766,14 @@ static void run_normal_speed(const PopModApi *api, pop_cpu_v1 *cpu, PopHookInvoc
 }
 
 /* AdvanceRealTime: the original, without its one-unit minimum. */
+static uint32_t g_redux_sync_tick = 0;
 static void advance_real_time(const PopModApi *api, pop_cpu_v1 *cpu, PopHookInvocation *inv, void *user) {
     (void)inv;
     (void)user;
+    if (++g_redux_sync_tick >= 30u) {
+        g_redux_sync_tick = 0u;
+        sync_redux_settings();
+    }
     /* FLD; FADD; FMUL 60.0 in x87 precision, truncated by _ftol2. */
     double sum = (double)get_float(REAL_TIME_ELAPSED) + (double)get_float(REAL_TIME_ERR);
     int none = (long long)(sum * 60.0) == 0;
@@ -1015,6 +1094,7 @@ PopModStatus pop_mod_init(const PopModApi *api) {
     if (install(GET_RESOLUTION_B, resolution, POP_HOOK_REPLACE, 2) != POP_OK)
         g_hooks[2] = 0;
     build_resolution_list();
+    sync_redux_settings();
     if ((s = install(LOAD_SETTINGS, load_settings, POP_HOOK_REPLACE, 10)) != POP_OK)
         return s;
     if ((s = install(SAVE_SETTINGS, save_settings, POP_HOOK_BEFORE, 11)) != POP_OK)

@@ -50,15 +50,15 @@ flowchart TD
         VFS["VFS case-insensitive sobre /mnt/Dados-SSD/Games/NFSMW-Redux"]
     end
 
-    subgraph L3["Camada 3: Hooks e Mods Nativos (mods/redux/ + native/ + game.toml)"]
-        CORE["Core & Limits:\nUnlimiter v3.3.1, SpeedReflect v1.2,\nHDContentSupport v2.0, RaceFixes v1.2,\nnull-check 0x00501640"]
-        QOL["QoL / Input / HUD:\nWidescreenFix (core.nfsmw),\nExtraOptions v10.0.1,\nSDL3 XtendedInput + icones Xbox/PS"]
-        VIS["Visual / Graphics:\nNFSMWGraphics, BloomResIncreaser,\nMotionBlurController, HDReflections v2.5,\nFEShadows v2.1, XenonEffects,\nXNFS-ShaderLoader, NextGenGraphics"]
+    subgraph L3["Camada 3: Hooks e Mods Nativos (native/ + mods/core/nfsmw/ + game.toml)"]
+        CORE["Core & Limits:\nredux_config.{h,c} (14 INIs + UnlimiterData),\nredux_fixes.c (Unlimiter 160 carros, SpeedReflect,\nHDContentSupport, XenonEffects, botões Xbox/PS,\nnull-check 0x00501640)"]
+        QOL["QoL / Input / HUD:\nmods/core/nfsmw (WidescreenFix, 120 Hz, F10 Redux),\nredux_extra_options.c (ExtraOptions),\nSDL3 Gamepad deadzone (vpad)"]
+        VIS["Visual / Graphics:\nredux_visuals.c (NFSMWGraphics, Bloom 2x,\nMotionBlur, HDReflections, FEShadows, 4096² Shadow),\nredux_textures.c (Retouch Graphics v9 DDS/PNG,\nGenericTextures, NextGenShaderValues, TimeOfDay)"]
     end
 
     subgraph L4["Camada 4: Backend Nativo Linux x86_64"]
-        SDL["SDL3 (Janela, Eventos, Gamepad, Hotplug, Rumble)"]
-        VK["Vulkan 1.4 (RADV / RX 6700 XT)\nSM 1.1/1.4/2.0/3.0 -> GLSL/SPIR-V (shaderc)\nRender targets HD (Shadow 4096, Reflexos, Bloom)\nUpload direto .dds/.png em VRAM 64-bit"]
+        SDL["SDL3 (Janela, Eventos, Gamepad, Deadzone)"]
+        VK["Vulkan 1.4 (RADV / RX 6750 XT)\nSM 1.1/1.4/2.0/3.0 + bool regs b0..b15 -> GLSL/SPIR-V\nShadow 4096² D24S8, Reflexos HD, Bloom 2x\nd3d9_create_host_texture_2d() em VRAM 64-bit\nRenderThread producer_m_ + shutdown limpo"]
     end
 
     EXE <--> ARENA
@@ -142,11 +142,6 @@ Caminho encontrado: `/mnt/Dados-SSD/Games/NFSMW-Redux` (**12 GB**).
 
 ## 5. Diagnóstico do Ambiente Local
 
-- **Sistema / Hardware:** CachyOS Linux (`7.3.9-1-cachyos`, `x86_64`), 16 threads, 31 GiB RAM, **AMD Radeon RX 6700 XT (Navi 22)** com **Vulkan 1.4.370** (`vulkan-radeon` / RADV).
-- **Já instalado:** `gcc 16.2.1`, `clang 23.1.7`, `lld`, `make 4.4.1`, `python 3.14.10` (com `pefile`), `git 2.56.1`, `gh 2.108.0`, `sdl3 3.4.22` (`/usr/include/SDL3`), `shaderc 2026.5` (`glslc`), `glslang` (`glslangValidator`), `spirv-tools` (`spirv-val`, `spirv-opt`), `openal 1.25.2`, `capstone 5.0.9`, `gdb 18.1`, `binutils` (`objdump`, `readelf`), `nasm 3.02`, `wine 11.23`.
-- **Faltando instalar antes da Fase 1:** `cmake`, `ninja`, `vulkan-headers`, `ghidra` (necessário uma vez para o `tools/analyze.py` exportar as listagens de `speed.exe`) e, opcionalmente, `vulkan-validation-layers`, `ccache` e `rizin`.
-
-Comando sugerido no CachyOS/Arch:
-```bash
-sudo pacman -S cmake ninja vulkan-headers vulkan-validation-layers ccache ghidra
-```
+- **Sistema / Hardware:** CachyOS Linux (`7.3.9-1-cachyos`, `x86_64`), 16 threads, 31 GiB RAM, **AMD Radeon RX 6750 XT (Navi 22)** com **Vulkan 1.4** (`vulkan-radeon` / RADV).
+- **Toolchain instalado e em uso:** `gcc 16.2.1`, `clang 23.1.7`, `lld`, `cmake 4.5.1`, `ninja 1.13.2`, `ccache 4.14.1`, `vulkan-headers`, `vulkan-validation-layers`, `wayland-protocols`, `ghidra 12.2`, `sdl3 3.4.22`, `shaderc 2026.5`, `glslang`, `spirv-tools`, `openal 1.25.2`, `python` (`.venv` 3.12 via `uv`).
+- **Status:** todas as dependências estão instaladas; `SpeedRecomp` e `pop_smoke` compilam via `tools/build.py` e rodam com `0` erros `VUID-`.

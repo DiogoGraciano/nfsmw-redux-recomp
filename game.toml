@@ -64,7 +64,7 @@ volatile_reads = []
 # (2026-09-17, docs/analysis.md).
 # Native replacements for the renderer's hottest x87 routines and the CRT's
 # float-to-integer cast, and the frame pacing around Present (native/).
-native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_fixes.c"] }
+native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_config.c", "native/redux_fixes.c", "native/redux_extra_options.c", "native/redux_visuals.c", "native/redux_textures.c"] }
 # The engine's frame time, 1/60, is one pooled .rdata float with 17 readers.
 # The three that set the simulation rate read a slot in the section padding
 # instead, which the core.nfsmw mod fills (mods/core/nfsmw/nfsmw.c).
@@ -168,6 +168,27 @@ instruction_patches = [
     # 3840x2160 movies never fill the STRM ring buffer before audio chunks drain.
     { at = 0x00517528, text = "MOV dword ptr [ESI + 0x4],0x800000" },
     { at = 0x0055975c, text = "MOV dword ptr [ESP + 0x60],0x800000" },
+    # BloomResIncreaser: 2x linear (4x area) bloom render targets.
+    { at = 0x006c313b, text = "SAR EAX,0x1" },
+    { at = 0x006c3163, text = "SAR ECX,0x1" },
+    # NFSMWMotionBlurController: read MotionBlurAmount from SLOT_MOTION_BLUR_AMT (0x00a1ed88).
+    { at = 0x006dbd44, text = "FMUL float ptr [0x00a1ed88]" },
+    { at = 0x006dbd54, text = "FMUL float ptr [0x00a1ed88]" },
+    { at = 0x006dbd64, text = "FMUL float ptr [0x00a1ed88]" },
+    { at = 0x006dbd72, text = "FMUL float ptr [0x00a1ed88]" },
+    # NextGenMotionBlur (NextGenGraphics): updated blur pass args and skip check.
+    { at = 0x006dbe78, text = "PUSH 0x1" },
+    { at = 0x006dbe7a, text = "PUSH 0x2" },
+    { at = 0x006df1d2, text = "JMP 0x006df1e1" },
+    # NFSMWHDReflections: dynamic road reflection RT sizing + vehicle reflection pool limits.
+    { at = 0x006bcdee, text = "MOV EDI,dword ptr [0x00a1edac]" },
+    { at = 0x006bcdf4, text = "MOV ESI,dword ptr [0x00a1eda8]" },
+    { at = 0x006bfe57, text = "PUSH 0x6002" },
+    { at = 0x006bfebc, text = "PUSH 0x6002" },
+    { at = 0x006bff1f, text = "PUSH 0x600" },
+    # NFSMW_XenonEffects: expanded effect/particle pool allocations (0x400 -> 0x408).
+    { at = 0x0075e6fb, text = "PUSH 0x408" },
+    { at = 0x0075e765, text = "PUSH 0x408" },
 ]
 data_seeds = [
     # The redirected camera slots hold the originals' values when core.nfsmw's
@@ -209,6 +230,21 @@ data_seeds = [
     { addr = 0x008f7ef0, value = 0x0001cc00 },  # CarLoaderPoolSizes
     { addr = 0x00a1ed80, value = 84 },          # SLOT_CAR_COUNT
     { addr = 0x00a1ed84, value = 0x4440 },      # SLOT_CAR_ARRAY_BYTES (84 * 0xd0)
+    # Redux visual, shadow, reflection, and control scratchpad seeds (0x00a1ed88..0x00a1edbc).
+    { addr = 0x00a1ed88, float = 0.5 },         # SLOT_MOTION_BLUR_AMT
+    { addr = 0x00a1ed8c, value = 0x3f },        # SLOT_REDUX_FLAGS (bits 0..5 on, override off)
+    { addr = 0x00a1ed90, value = 4096 },        # SLOT_SHADOW_RES
+    { addr = 0x00a1ed94, float = -1.0 },        # SLOT_TIME_OF_DAY (-1 = game default)
+    { addr = 0x00a1ed98, value = 1 },           # SLOT_GAMEPAD_ICONS (1 = Xbox)
+    { addr = 0x00a1ed9c, float = 0.5 },         # SLOT_RAIN_SCALE
+    { addr = 0x00a1eda0, float = 0.25 },        # SLOT_NOS_TRAIL_LEN
+    { addr = 0x00a1eda4, float = 0.3 },         # SLOT_NOS_TRAIL_POS
+    { addr = 0x00a1eda8, value = 640 },         # SLOT_REFL_ROAD_W
+    { addr = 0x00a1edac, value = 480 },         # SLOT_REFL_ROAD_H
+    { addr = 0x00a1edb0, value = 512 },         # SLOT_REFL_VEH_RES
+    { addr = 0x00a1edb4, value = 512 },         # SLOT_REFL_MIRROR_W
+    { addr = 0x00a1edb8, value = 256 },         # SLOT_REFL_MIRROR_H
+    { addr = 0x00a1edbc, value = 10 },          # SLOT_DEADZONE_PCT
 ]
 entry_points = [
     # NISActivity::OnTask (hooked by core.nfsmw; Ghidra 12.2 left it as a block).
