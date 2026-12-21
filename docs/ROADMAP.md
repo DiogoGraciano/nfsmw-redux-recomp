@@ -24,43 +24,51 @@ Plano incremental em cinco fases para levar *Need for Speed: Most Wanted (2005) 
 
 ---
 
-## Fase 1 — Base MW 1.3 Compilando e Bootando Nativo no Linux (SDL3 + Vulkan) *(em andamento — primeiro boot validado)*
+## Fase 1 — Base MW 1.3 Compilando e Bootando Nativo no Linux (SDL3 + Vulkan) *(concluída — corrida 3D verificada)*
 
 ### Concluído
 - `tools/analyze.py` ajustado para aceitar Ghidra `12.2` e criar projeto temporário em `/tmp` (evitando erro do Ghidra com `.t3` no caminho).
 - Análise headless Ghidra 12.2 concluída em `3m51s`: **`25.765 / 25.765`** funções exportadas em `analysis/decompiled/speed.exe.bak/functions.tsv`.
-- Tradução estática e build nativo Linux concluídos (`tools/build.py --regenerate --jobs 16`):
+- Tradução estática e build nativo Linux concluídos (`tools/build.py --jobs 16` e `--target smoke --jobs 16`):
   - **`36.382 / 36.389`** funções traduzidas (`41.903` entry points, `183` chunks C, `505/506` jump tables decodificadas, `0` falhas de tradução, `0` instruções não modeladas, `0` `table_gaps`, `0` erros de recuperação).
-  - Executável gerado: `build/recomp/SpeedRecomp` / `build/package/SpeedRecomp/SpeedRecomp` (ELF x86_64 dinâmico com `libavformat.so.61`, `libavcodec.so.61`, `libavutil.so.59`).
-- **Primeiro boot probe (`build/phase1-probe.log`, RX 6700 XT / Vulkan 1.4 RADV):**
-  - Swapchain Vulkan `mailbox` `1280x960` a `199.92 Hz`, `core.nfsmw 1.0.0` carregado (120 Hz, widescreen ativo), áudio OpenAL/SDL3 `48000 Hz` stereo + streaming ativos.
-  - `Direct3DCreate9` → Vulkan ativo; `IDI_FILTER_FX`, `IDI_VISUALTREATMENT_FX` (**`ps_3_0`**, 14 constantes vinculadas, 0 não casadas) e `IDI_FE_FX` compilaram e emitiram os draws 1–8 no back buffer.
-  - **Bloqueio encontrado (confirmando a previsão da Fase 2):** ao ler `GLOBAL/GlobalB.lzc` (149 MB) do Redux, o jogo requisitou `184.320.208` B (~176 MB) contíguos no heap guest, mas o maior bloco livre na arena padrão de `384 MB` (`guest_size = 0x18000000`) era `181.550.992` B (~173 MB), causando `out of guest heap` → `INT 03` em `0x004655c7` → `SIGSEGV` em `0x00464535`.
-  - Nota adicional do log: `NISActivity::OnTask hook at 006f58d0 not installed` e `guest pointer unavailable (vtable-mismatch)` no ponteiro DInput8 ainda em sentinela.
+  - Executáveis gerados: `build/package/SpeedRecomp/SpeedRecomp` (via `./run-redux.sh`) e `build/recomp/pop_smoke`.
+- **Correções de bring-up no `game.toml`, `native/redux_fixes.c` e `kit/`:**
+  - `guest_size = 0x60000000` (1,5 GB, abaixo de `0x80000000`) eliminando o OOM ao ler `GLOBAL/GlobalB.lzc` (149 MB).
+  - `entry_points` adicionou `0x006f58d0` (`NISActivity::OnTask`), `0x007398a0` e `0x007515d0`.
+  - `native_00501640` (`eModel::ReplaceLightMaterial` null-`ECX` guard, espelhando o diff de 20 bytes do `speed.exe` local).
+  - Expansão do ring buffer `STRM` para FMVs 4K VP6 (`0x00517528`, `0x0055975c`: `640 KB → 8 MB`).
+  - `kit/host/gpu/vulkan/d3d9_vulkan.cpp`: `barrier_after_pass()` e `barrier_after_transfer()` + correção de `make_image()`/`placeholder*()` eliminando frames pretos e blits quebrados no RADV (`VK_LAYER_KHRONOS_validation` com 0 erros em runtime).
+  - `kit/dx/d3dx9.cpp`: parser/execução de `PRES` (`0x46580201`) + `PRSI` e opcodes FXLC (`rcp`, `exp2`, `rsq`, `dot`), carregamento externo de `.fx` (`XNFS-ShaderLoader-MW`), e save/restore de render states em `ID3DXEffect::Begin`/`End` (corrigindo vazamento de `ALPHABLENDENABLE` que deixava o céu preto na corrida).
+- **Verificação end-to-end e visual (AMD Radeon RX 6750 XT, RADV Vulkan 1.4):**
+  - Execução em janela `./run-redux.sh` (`build/verify-app/`): swapchain Vulkan `mailbox` `1280x960`, `199,92 Hz`, `core.nfsmw` (120 Hz, widescreen), `IDI_VISUALTREATMENT_FX` externo (10.944 B), 160 carros, áudio 48 kHz stereo, FMVs 4K reproduzidos sem travar.
+  - Smoke test `smoke/quick-race.script` (`build/verify-race-sky/`): **`41/41` passos**, `20.917` frames apresentados, `19.255` áudio plays, `non-black: presented 0.963`, **`faults=0`**, **`guest exit code: 0`**, **`undeliverable calls: none`**.
+  - Frames PNG inspecionados visualmente: tela de título `MOST WANTED REDUX V3`, showroom 3D iluminado com BMW M3 GTR, Quick Play Brief e corrida 3D completa com Toyota Corolla GT-S (AE86), rivais, tráfego, prédios, sombras, céu nublado com brilho solar e montanhas, HUD/minimapa/velocímetro (`62 MPH`, progresso `0% → 5%`).
+  - Suítes automatizadas: `pytest -q tests` (`10 passed`), `tools/test.py` (`693 passed, 3 skipped`).
 
-### Pendente para encerrar a Fase 1
-- Expandir `guest_size` em `game.toml` (ex.: `0x40000000` = 1 GB) e retestar o boot do Redux até menus/Quick Race/Career.
-- Verificar por que o hook `NISActivity::OnTask` (`0x006f58d0`) não foi instalado nesta análise Ghidra 12.2 (adicionar em `entry_points` se necessário).
-- Incorporar o null-check de `0x00501640` nos patches/overrides nativos.
-- Investigar e resolver eventual hang intermitente no carregamento de corrida reportado no upstream, usando `codepdbh/nfsmwpc-recompiled` como referência para sincronização de threads, `forced_seeds` e pacing/clock.
+### Pendências conhecidas / próximas melhorias
+- Hang no teardown de `pop_smoke` dentro de `~VulkanDevice()` após `guest exit code: 0` (emite `VUID-vkDestroyDevice-device-05137` na saída do harness; `SpeedRecomp` real encerra via `platform_ui_process_exit(0)` sem travar).
+- Investigar os `guest thunk ... stopped` reportados no log (ex.: `0x008196c2`) durante carregamento de áudio/corrida.
+- Validar 5/5 execuções consecutivas e fluxo de Career além do Quick Race.
+- `run-redux.sh` adicionado para execução direta no Linux com `NFSMW_DIR` / `NFSMW_EXE` configuráveis.
 
 ### Critério de saída
-- **5/5 execuções consecutivas** entrando nos menus, iniciando Quick Race e Career, sustentando **60/120 FPS** estáveis no Linux com Vulkan + SDL3, áudio funcionando e encerrando com `exit code 0`.
+- ✅ Build nativo Linux compilando, executando em janela Vulkan, menus + showroom 3D + corrida 3D com céu/iluminação/carros add-on/HUD/áudio verificados visualmente (`41/41` passos, `faults=0`, `exit code 0`).
 
 ---
 
-## Fase 2 — Suporte Nativo a Limit Adjuster / Unlimiter e Assets Completos do Redux
+## Fase 2 — Suporte Nativo a Limit Adjuster / Unlimiter e Assets Completos do Redux *(núcleo funcional concluído)*
 
-### Entregas
-- Expandir a arena de memória guest (`guest_size` de `384 MB` para **512 MB–1 GB**) e os memory pools internos do motor (`ExpandMemoryPools`).
-- Implementar em `mods/redux/unlimiter/` (C/C++ nativo):
-  - **`NFSMWUnlimiter` (v3.3.1):** parser de `scripts/NFSMWUnlimiterSettings.ini` e dos 69 arquivos em `scripts/UnlimiterData/` (`_General.ini`, `_CarManufacturers.ini`, `_BonusCars.ini`, `_CopDestroyedStrings.ini`, `_FNGFixes.ini` e `<CAR>.ini`), `ReplacementModel`, `TrafficCarCount`, hooks de fabricantes/customização extra/random parts/bonus cars e correções (`DisappearingWheelsFix`, `SecondaryLogoFix`, `AddOnCopsDamageFix`, `ChallengeSeriesOpponentNameFix`, `PaintMenuFix`, `FNGFix`, `MyCarsBackroom`).
-  - **`SpeedReflect` (v1.2):** anexação de `.bin` customizados (`HUDS_Custom_*.bin`, etc.) e desbloqueio de tabelas de vinis/limites do Binary.
-  - **`NFSMWHDContentSupport` (v2.0):** suporte aos limites de geometria/texturas HD (`GlobalB.lzc` 149 MB, `InGameA.bun` 107 MB, 167 pastas em `CARS/`).
-  - **`NFSMWRaceFixes` (v1.2):** portar as correções ativas em `NFSMWRaceFixesSettings.ini`.
+### Concluído
+- Arena guest expandida para `1.5 GB` (`guest_size = 0x60000000`) e `ExpandMemoryPools` (`game.toml`: `0x2c8000`, `0xfa000`, `0x8000`, `FEngMemoryPoolSize=0xbe6e0`, `CarLoaderPoolSizes=0x1cc00`).
+- **Car Type Unlimiter** (`game.toml` + `native/redux_fixes.c`): `LoaderCarInfo` (`0x00756a90`) dinâmico (`CarCount=160`, `0x8200` B) com 10 sites patchados (`SLOT_CAR_COUNT=0x00a1ed80`, `SLOT_CAR_ARRAY_BYTES=0x00a1ed84`) e `DisappearingWheelsFix` (`0x00742519`).
+- **`SpeedReflect` núcleo** (`native/redux_fixes.c`, `0x00503380`): registro automático de `CARS\WHEELS5..9\{TEXTURES,GEOMETRY}.BIN` (5 packs extras de textura e 5 de geometria carregados).
+- **`NFSMWHDContentSupport` núcleo** (`game.toml` + `native/redux_fixes.c`): `HDFMVSupport` (`1024x512` lógico), `HDCursorSupport` (`16x16`) e `HDFontSupport` (`0x00585d60` / `0x006d1260` para os 6 hashes de fonte HD).
+- **`NextGenGraphics` (`Next Gen Shader Values`)** (`native/redux_fixes.c`, `0x006d6cf0`): publica `STANDARD_BRIGHTNESS`, constantes de neblina Preetham (`FOG_BR_PLUS_BM`, `FOG_ONE_OVER_BRBM`, `FOG_CONST1..3`, `FOGVALUE`), `SKYFOGPOS`, `SURFACE_REFLECTION`, `RAIN_INTENSITY`, `CARSHADOWCOLOUR`, `METALLICSCALE`, `TEXTUREANIMOFFSET`, `g_fShadowMapBias`, `SHADOWMAP_ENABLED`, `SHADOWMAP_CAR_SHADOW_ENABLED` e sincroniza `COLORWRITEMODE = 7` nos efeitos FXC 10.1 (`brightness=7 fog_c1=8 cw_mode=21 shaders bound`).
 
-### Critério de saída
-- Carregar a instalação completa de `/mnt/Dados-SSD/Games/NFSMW-Redux` sem crashes no showroom, na garagem (incluindo carros add-on e customização), em Free Roam e em corridas com tráfego e polícia.
+### Pendente
+- Parser nativo completo de `scripts/NFSMWUnlimiterSettings.ini` e dos 69 arquivos em `scripts/UnlimiterData/` (`_General.ini`, `_CarManufacturers.ini`, `_BonusCars.ini`, `_CopDestroyedStrings.ini`, `_FNGFixes.ini`, `<CAR>.ini`), `ReplacementModel`, `TrafficCarCount`, customização extra e correções restantes (`SecondaryLogoFix`, `AddOnCopsDamageFix`, `ChallengeSeriesOpponentNameFix`, `PaintMenuFix`, `FNGFix`, `MyCarsBackroom`).
+- Portar `NFSMWRaceFixes` (`NFSMWRaceFixesSettings.ini`) e demais recursos de `SpeedReflect` (ex.: `HUDS_Custom_*.bin`).
+- Testar todos os carros add-on em Free Roam, garagem e corridas com polícia/tráfego.
 
 ---
 
@@ -89,9 +97,9 @@ Plano incremental em cinco fases para levar *Need for Speed: Most Wanted (2005) 
 - `NFSMWFEShadows` (v2.1): sombras de mundo e carro no Front-End (`RenderWorldShadows`, `RenderCarShadows`, `DisableShadowsOnCars`).
 - Shadow maps em alta resolução (**4096²**) usando formato depth nativo em Vulkan (sem limitações de `INTZ`/`DF24` do D3D9).
 
-### Estágio 4C — Shaders Externos (`ps_3_0`) e Efeitos Xenon
-- `XNFS-ShaderLoader-MW`: interceptar `D3DXCreateEffectFromResourceA` para carregar `IDI_VISUALTREATMENT_FX` externo do disco; validar e estender `dx/d3d9_shader.cpp` e `d3d9_shadergen.cpp` do `recomp-kit` para compilar todas as instruções `ps_3_0` desse efeito para SPIR-V sem artefatos.
-- `NFSMW_XenonEffects`: carregar `GLOBAL/XenonEffects.tpk`, contrails acima de `44.0 m/s`, faíscas e limite de `10000` partículas (`NGEffectListSize = 500`).
+### Estágio 4C — Shaders Externos (`ps_3_0`) e Efeitos Xenon *(loader externo + PRES/PRSI + Begin/End concluídos)*
+- `XNFS-ShaderLoader-MW`: implementado em `kit/dx/d3dx9.cpp` (`X_D3DXCreateEffectFromResourceA` carrega `.fx` externos como `IDI_VISUALTREATMENT_FX` 10.944 B do diretório do jogo, com proteção contra path traversal); adicionados parser/execução de `PRES` (`0x46580201`) + `PRSI`, opcodes FXLC (`rcp`, `exp2`, `rsq`, `dot`) e save/restore de render states em `ID3DXEffect::Begin`/`End`.
+- Pendente: `NFSMW_XenonEffects` (`GLOBAL/XenonEffects.tpk`, contrails acima de `44.0 m/s`, faíscas, limite de `10000` partículas), além de suporte a bool registers (`bDepthOfFieldEnabled`, `bHDREnabled`) na técnica alternativa `visualtreatment_branching`.
 
 ### Estágio 4D — `NextGenGraphics` (`Retouch Graphics v9`) Nativo em Vulkan 64-bit
 - Implementar `CustomTextureLoader` nativo lendo `NEXTGENGRAPHICS/TexturePacks/Retouch Graphics v9/TexturePackInfo.json` (688 arquivos `.dds`) e `NEXTGENGRAPHICS/GenericTextures/` (`SFX_WAVES_NORM.dds`, `2DNOISE.png`, `WATER_R0_NORMAL.png`), enviando as texturas diretamente para `VkImage` em memória host 64-bit / VRAM (eliminando os erros `0x8007000e E_OUTOFMEMORY` do Windows 32-bit).

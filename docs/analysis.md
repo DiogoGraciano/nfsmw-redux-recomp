@@ -132,6 +132,63 @@ see the section below once a run has been recorded.
 
 Recorded runs of the pipeline against this executable, newest first.
 
+#### 2026-12-20: Linux Vulkan bring-up of NFSMW Redux (`speed.exe.bak`) through menus, showroom and 3D race
+
+Verified on Linux `7.3.9-1-cachyos` (AMD Radeon RX 6750 XT, `RADV NAVI22`,
+Mesa `26.3.2-arch3.2`, Vulkan `1.4.363`) against read-only
+`/mnt/Dados-SSD/Games/NFSMW-Redux/speed.exe.bak` (SHA-256 `0c5675a0...`,
+167 `CARS/` dirs, 12 FX resources recompiled with FXC 10.1, external
+`IDI_VISUALTREATMENT_FX` 10,944 B, 4K VP6 movies):
+
+- **Memory and Redux limits (`game.toml`, `native/redux_fixes.c`)**:
+  expanded `guest_size` to `0x60000000` (1.5 GB, below `0x80000000`), applied
+  `ExpandMemoryPools`, dynamic `CarCount = 160` (`0x8200` bytes) via
+  `LoaderCarInfo` (`0x00756a90`) and 10 Car Type Unlimiter patches,
+  `DisappearingWheelsFix` (`0x00742519`), `eModel::ReplaceLightMaterial`
+  null-`ECX` guard (`0x00501640`), `SpeedReflect` extra streaming packs
+  (`WHEELS5..9` — 5 tex + 5 geo packs at `0x00503380`),
+  `NFSMWHDContentSupport` (FMV/cursor patches + HD font atlas overrides at
+  `0x00585d60`/`0x006d1260`), and 4K VP6 `STRM` ring expansion (`640 KB -> 8 MB`
+  at `0x00517528`/`0x0055975c`). Added `0x006f58d0`, `0x007398a0`, `0x007515d0`
+  to `entry_points`.
+- **Vulkan barriers (`kit/host/gpu/vulkan/d3d9_vulkan.cpp`)**: added
+  `barrier_after_pass()` and `barrier_after_transfer()` plus `make_image()` /
+  `placeholder*()` fixes, resolving black presented frames and `rt 3 -> rt 106`
+  RADV blits with 0 runtime validation errors under
+  `VK_LAYER_KHRONOS_validation`.
+- **D3DX9 effects (`kit/dx/d3dx9.cpp`)**: added shader-embedded `PRES`
+  (`0x46580201`) + `PRSI` parsing and FXLC opcodes (`rcp`, `exp2`, `rsq`,
+  `dot`), external game-dir `.fx` loading in `X_D3DXCreateEffectFromResourceA`
+  (loading Redux's `IDI_VISUALTREATMENT_FX` instead of the incompatible mod
+  copy in `.rsrc`), and `ID3DXEffect::Begin`/`End` render-state save/restore
+  (fixing `ALPHABLENDENABLE` leaking from `IDI_FE_FX` into `IDI_SKYBOX_FX`,
+  which rendered the race sky `#000000`).
+- **NextGenGraphics shader constants (`native/redux_fixes.c`, `0x006d6cf0`)**:
+  published `STANDARD_BRIGHTNESS = 2.0`, Preetham fog (`FOG_BR_PLUS_BM`,
+  `FOG_ONE_OVER_BRBM`, `FOG_CONST1..3`, `FOGVALUE`), `SKYFOGPOS`,
+  `SURFACE_REFLECTION`, `RAIN_INTENSITY`, `CARSHADOWCOLOUR`, `METALLICSCALE`,
+  `TEXTUREANIMOFFSET`, `g_fShadowMapBias`, `SHADOWMAP_ENABLED`,
+  `SHADOWMAP_CAR_SHADOW_ENABLED`, and synced `COLORWRITEMODE = 7` across
+  `ShaderList[0..30]` (`brightness=7 fog_c1=8 cw_mode=21 shaders bound`).
+  Without this, world/car draws stayed black in-race (`rt 106`: 0 lit pixels;
+  `IDI_SHADOW_CG_FX` leaked `COLORWRITEENABLE = 0` into `IDI_CAR_FX`).
+- **Results**:
+  - Live windowed `./run-redux.sh` (`build/verify-app/`): Vulkan `mailbox`
+    `1280x960`, `199.92 Hz`, `core.nfsmw` (120 Hz, widescreen), 4K FMV playback
+    and 48 kHz audio confirmed.
+  - `smoke/quick-race.script` (`build/verify-race-sky/`): `41 of 41 steps`,
+    `20917` presented frames, `19255` audio plays, `non-black: presented 0.963`,
+    `faults=0`, `guest exit code: 0`, `undeliverable calls: none`. Visual
+    inspection confirmed title screen, lit 3D showroom (BMW M3 GTR), 3D add-on
+    car (Toyota Corolla GT-S AE86), and full 3D race driving (sky/clouds,
+    mountains, road, buildings, dappled tree shadows, rival cars, traffic,
+    glowing barriers, HUD/minimap/tachometer, `62 MPH`, `0% -> 5%` complete).
+  - Tests: `.venv/bin/python -m pytest -q tests` -> `10 passed in 0.04s`;
+    `.venv/bin/python tools/test.py` -> `693 passed, 3 skipped in 31.29s`.
+  - Known remaining harness issue: `pop_smoke` hangs inside `~VulkanDevice()`
+    after `guest exit code: 0` (also emitting `VUID-vkDestroyDevice-device-05137`);
+    the real `SpeedRecomp` app exits cleanly via `platform_ui_process_exit(0)`.
+
 #### 2026-09-17: what a rasterizer would draw, and why it would still be black
 
 The draw path now decodes each vertex declaration and prints the vertices.

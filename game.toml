@@ -23,7 +23,10 @@ developer_exe = "original/retail/speed.exe.bak"
 # of it (211 MB in use): the 4 MB lock copy of the showroom floor's normal-map
 # texture failed, the floor stayed empty and the car's reflection showed
 # through (issue #3).
-guest_size = 0x18000000
+# 1.5 GB guest arena for NFSMW Redux (expanded GlobalB.lzc, 167 CARS/ folders,
+# Unlimiter pools, and large contiguous allocations >176 MB). Stays below
+# 0x80000000 so signed 32-bit guest pointer comparisons remain safe.
+guest_size = 0x60000000
 
 [translate]
 # Ghidra listing directory holding functions.tsv and functions/*.asm,
@@ -61,7 +64,7 @@ volatile_reads = []
 # (2026-09-17, docs/analysis.md).
 # Native replacements for the renderer's hottest x87 routines and the CRT's
 # float-to-integer cast, and the frame pacing around Present (native/).
-native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c"] }
+native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_fixes.c"] }
 # The engine's frame time, 1/60, is one pooled .rdata float with 17 readers.
 # The three that set the simulation rate read a slot in the section padding
 # instead, which the core.nfsmw mod fills (mods/core/nfsmw/nfsmw.c).
@@ -133,6 +136,38 @@ instruction_patches = [
     # The registry keeps the size packed (core.nfsmw), not the list index.
     { at = 0x006c1e24, text = "PUSH 0xa1e838" },
     { at = 0x006c20a0, text = "PUSH 0xa1e838" },
+    # Unlimiter + HDReflections ExpandMemoryPools (verified in speed.exe.bak).
+    { at = 0x005f7394, text = "PUSH 0x2c8000" },
+    { at = 0x005f73b0, text = "PUSH 0x2c8000" },
+    { at = 0x00665fda, text = "PUSH 0x8000" },
+    { at = 0x005009d1, text = "PUSH 0xfa000" },
+    { at = 0x005009db, text = "PUSH 0xfa000" },
+    { at = 0x00500a00, text = "ADD EAX,0xfa000" },
+    { at = 0x00500a0c, text = "MOV dword ptr [0x00915f7c],0xfa000" },
+    # Car Type Unlimiter (SLOT_CAR_COUNT=0x00a1ed80, SLOT_CAR_ARRAY_BYTES=0x00a1ed84).
+    { at = 0x006690bb, text = "CMP EAX,dword ptr [0x00a1ed80]" },
+    { at = 0x007398a6, text = "CMP ECX,dword ptr [0x00a1ed80]" },
+    { at = 0x007398fe, text = "CMP ESI,dword ptr [0x00a1ed84]" },
+    { at = 0x00739908, text = "MOV EAX,dword ptr [0x00a1ed80]" },
+    { at = 0x0073995b, text = "CMP EAX,dword ptr [0x00a1ed80]" },
+    { at = 0x007515fb, text = "CMP EAX,dword ptr [0x00a1ed80]" },
+    { at = 0x00759913, text = "CMP ECX,dword ptr [0x00a1ed80]" },
+    { at = 0x0075e6f4, text = "CMP ESI,dword ptr [0x00a1ed80]" },
+    { at = 0x0075e7b4, text = "CMP ESI,dword ptr [0x00a1ed80]" },
+    { at = 0x007b3877, text = "CMP EBP,dword ptr [0x00a1ed84]" },
+    # Unlimiter DisappearingWheelsFix.
+    { at = 0x00742519, text = "MOV byte ptr [ESP + 0x17],0x1" },
+    # NFSMWHDContentSupport: HD FMV (1024x512 logical) and HD Cursor (16x16).
+    { at = 0x00599f05, text = "MOV EDX,0x200" },
+    { at = 0x00599f10, text = "MOV EAX,0x400" },
+    { at = 0x0057045c, text = "MOV ECX,0x10" },
+    { at = 0x00570481, text = "MOV EAX,0x10" },
+    { at = 0x00570496, text = "MOV ECX,0x10" },
+    { at = 0x005704bf, text = "MOV EAX,0x10" },
+    # 4K VP6 FMV stream buffer expansion (640 KB -> 8 MB) so high-bitrate Redux
+    # 3840x2160 movies never fill the STRM ring buffer before audio chunks drain.
+    { at = 0x00517528, text = "MOV dword ptr [ESI + 0x4],0x800000" },
+    { at = 0x0055975c, text = "MOV dword ptr [ESP + 0x60],0x800000" },
 ]
 data_seeds = [
     # The redirected camera slots hold the originals' values when core.nfsmw's
@@ -169,8 +204,18 @@ data_seeds = [
     { addr = 0x00a1ea4c, value = 0x4ef21b32 },
     { addr = 0x00a1ea50, value = 0x2d31055a },
     { addr = 0x00a1ea54, value = 0x76667b12 },
+    # Unlimiter ExpandMemoryPools data sizes and default CarCount (84 cars).
+    { addr = 0x008f5790, value = 0x000be6e0 },  # FEngMemoryPoolSize
+    { addr = 0x008f7ef0, value = 0x0001cc00 },  # CarLoaderPoolSizes
+    { addr = 0x00a1ed80, value = 84 },          # SLOT_CAR_COUNT
+    { addr = 0x00a1ed84, value = 0x4440 },      # SLOT_CAR_ARRAY_BYTES (84 * 0xd0)
 ]
 entry_points = [
+    # NISActivity::OnTask (hooked by core.nfsmw; Ghidra 12.2 left it as a block).
+    0x006f58d0,
+    # Car Type Unlimiter targets not discovered by Ghidra 12.2.
+    0x007398a0,
+    0x007515d0,
     # 00439cd0 -> 00439bb0 calls this method during race setup. The old
     # parity seed 00410c00 bisected MOV [ESP+0x24],0 at 00410bfc, which
     # withdrew both callers and left two arguments on the guest stack.

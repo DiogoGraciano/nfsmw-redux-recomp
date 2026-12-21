@@ -21,4 +21,12 @@
 #define FN_0064cf00 native_0064cf00 /* bThreadYield: the scheduler's limiter */
 #define FN_006e7220 native_006e7220 /* the frame's Present */
 
+/* Redux native fixes and limit-adjuster hooks (native/redux_fixes.c). */
+#define FN_00501640 native_00501640 /* eModel::ReplaceLightMaterial null-this guard */
+#define FN_00756a90 native_00756a90 /* LoaderCarInfo: dynamic CarCount for Unlimiter */
+#define FN_00503380 native_00503380 /* SpeedReflect: extra WHEELS/UNIVERSAL streaming packs */
+#define FN_00585d60 native_00585d60 /* NFSMWHDContentSupport: HDFontSupport (text) */
+#define FN_006d1260 native_006d1260 /* NFSMWHDContentSupport: HDFontSupport (quad UV) */
+#define FN_006d6cf0 native_006d6cf0 /* NextGenGraphics: Next Gen Shader Values + COLORWRITEMODE sync */
+
 #endif
