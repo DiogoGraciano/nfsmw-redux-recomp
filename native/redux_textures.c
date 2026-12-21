@@ -17,13 +17,15 @@ void native_006d6cf0(X86 *c);
 #define TOD_LIGHTING_PTR  0x009b392cu
 #define ENV_SETTINGS_PTR  0x009196b8u
 #define WORLD_TIME_ADDR   0x008f8308u
-#define CUR_TI_DIFF_ADDR  0x00982cb4u
-#define CUR_TI_NORM_ADDR  0x00982cb8u
-#define CUR_TI_SPEC_ADDR  0x00982cc0u
+#define CUR_TI_DIFF_ADDR   0x00982cb4u
+#define CUR_TI_NORM_ADDR   0x00982cb8u
+#define CUR_TI_HEIGHT_ADDR 0x00982cbcu
+#define CUR_TI_SPEC_ADDR   0x00982cc0u
 
-#define SHADER_TBL_DIFF_OFF 0x22cu
-#define SHADER_TBL_NORM_OFF 0x9acu
-#define SHADER_TBL_SPEC_OFF 0xca4u
+#define SHADER_TBL_DIFF_OFF   0x22cu
+#define SHADER_TBL_HEIGHT_OFF 0x844u
+#define SHADER_TBL_NORM_OFF   0x9acu
+#define SHADER_TBL_SPEC_OFF   0xca4u
 
 #define D3DFMT_A8R8G8B8 21u
 #define D3DFMT_DXT1     0x31545844u
@@ -45,6 +47,7 @@ static TexMapEntry g_tex_map[TEX_MAP_BUCKETS];
 static int g_tex_map_ready = 0;
 static unsigned g_tex_indexed = 0;
 static unsigned g_tex_uploaded = 0;
+static unsigned g_tex_mipgen = 0;
 static unsigned g_tex_failed = 0;
 static int g_in_bind = 0;
 
@@ -216,7 +219,162 @@ void redux_textures_init(void) {
             g_tex_indexed);
 }
 
-/* ---- Pure-C DDS loader --------------------------------------------------- */
+/* ---- Pure-C DDS loader + DXT1/3/5 mipmap generator ---------------------- */
+
+static void unpack_rgb565(uint16_t c, uint8_t *r, uint8_t *g, uint8_t *b) {
+    uint32_t r5 = (c >> 11) & 0x1fu;
+    uint32_t g6 = (c >> 5) & 0x3fu;
+    uint32_t b5 = c & 0x1fu;
+    *r = (uint8_t)((r5 << 3) | (r5 >> 2));
+    *g = (uint8_t)((g6 << 2) | (g6 >> 4));
+    *b = (uint8_t)((b5 << 3) | (b5 >> 2));
+}
+
+static void decode_dxt_color_block(const uint8_t *blk, int allow_transparent, uint8_t pal[4][4]) {
+    uint16_t c0 = (uint16_t)(blk[0] | (blk[1] << 8));
+    uint16_t c1 = (uint16_t)(blk[2] | (blk[3] << 8));
+    uint8_t r0, g0, b0, r1, g1, b1;
+    unpack_rgb565(c0, &r0, &g0, &b0);
+    unpack_rgb565(c1, &r1, &g1, &b1);
+    pal[0][0] = b0;
+    pal[0][1] = g0;
+    pal[0][2] = r0;
+    pal[0][3] = 255u;
+    pal[1][0] = b1;
+    pal[1][1] = g1;
+    pal[1][2] = r1;
+    pal[1][3] = 255u;
+    if (!allow_transparent || c0 > c1) {
+        pal[2][0] = (uint8_t)((2u * b0 + b1 + 1u) / 3u);
+        pal[2][1] = (uint8_t)((2u * g0 + g1 + 1u) / 3u);
+        pal[2][2] = (uint8_t)((2u * r0 + r1 + 1u) / 3u);
+        pal[2][3] = 255u;
+        pal[3][0] = (uint8_t)((b0 + 2u * b1 + 1u) / 3u);
+        pal[3][1] = (uint8_t)((g0 + 2u * g1 + 1u) / 3u);
+        pal[3][2] = (uint8_t)((r0 + 2u * r1 + 1u) / 3u);
+        pal[3][3] = 255u;
+    } else {
+        pal[2][0] = (uint8_t)((b0 + b1) / 2u);
+        pal[2][1] = (uint8_t)((g0 + g1) / 2u);
+        pal[2][2] = (uint8_t)((r0 + r1) / 2u);
+        pal[2][3] = 255u;
+        pal[3][0] = 0u;
+        pal[3][1] = 0u;
+        pal[3][2] = 0u;
+        pal[3][3] = 0u;
+    }
+}
+
+static uint8_t *decode_dxt_to_bgra(const uint8_t *src, uint32_t w, uint32_t h, uint32_t d3dfmt) {
+    uint8_t *out = (uint8_t *)malloc((size_t)w * h * 4u);
+    if (!out)
+        return NULL;
+    uint32_t bw = (w + 3u) / 4u;
+    uint32_t bh = (h + 3u) / 4u;
+    uint32_t step = (d3dfmt == D3DFMT_DXT1) ? 8u : 16u;
+    for (uint32_t by = 0; by < bh; ++by) {
+        for (uint32_t bx = 0; bx < bw; ++bx) {
+            const uint8_t *blk = src + ((size_t)by * bw + bx) * step;
+            uint8_t pal[4][4];
+            uint8_t alpha_lut[8] = {0};
+            uint64_t a_bits = 0u;
+            const uint8_t *cblk = blk;
+            if (d3dfmt == D3DFMT_DXT3) {
+                cblk = blk + 8u;
+            } else if (d3dfmt == D3DFMT_DXT5) {
+                uint8_t a0 = blk[0], a1 = blk[1];
+                alpha_lut[0] = a0;
+                alpha_lut[1] = a1;
+                if (a0 > a1) {
+                    for (uint32_t k = 1; k <= 6u; ++k)
+                        alpha_lut[k + 1u] = (uint8_t)(((7u - k) * a0 + k * a1 + 3u) / 7u);
+                } else {
+                    for (uint32_t k = 1; k <= 4u; ++k)
+                        alpha_lut[k + 1u] = (uint8_t)(((5u - k) * a0 + k * a1 + 2u) / 5u);
+                    alpha_lut[6] = 0u;
+                    alpha_lut[7] = 255u;
+                }
+                for (uint32_t k = 0; k < 6u; ++k)
+                    a_bits |= (uint64_t)blk[2u + k] << (8u * k);
+                cblk = blk + 8u;
+            }
+            decode_dxt_color_block(cblk, d3dfmt == D3DFMT_DXT1, pal);
+            uint32_t idx_bits = read_le32(cblk + 4u);
+            for (uint32_t y = 0; y < 4u; ++y) {
+                uint32_t py = by * 4u + y;
+                if (py >= h)
+                    break;
+                uint16_t a_row =
+                    (d3dfmt == D3DFMT_DXT3) ? (uint16_t)(blk[y * 2u] | (blk[y * 2u + 1u] << 8)) : 0u;
+                for (uint32_t x = 0; x < 4u; ++x) {
+                    uint32_t px = bx * 4u + x;
+                    if (px >= w)
+                        break;
+                    uint32_t pi = y * 4u + x;
+                    uint32_t ci = (idx_bits >> (pi * 2u)) & 3u;
+                    uint8_t *dst = out + ((size_t)py * w + px) * 4u;
+                    dst[0] = pal[ci][0];
+                    dst[1] = pal[ci][1];
+                    dst[2] = pal[ci][2];
+                    if (d3dfmt == D3DFMT_DXT1) {
+                        dst[3] = pal[ci][3];
+                    } else if (d3dfmt == D3DFMT_DXT3) {
+                        uint8_t a4 = (uint8_t)((a_row >> (x * 4u)) & 0xfu);
+                        dst[3] = (uint8_t)(a4 | (a4 << 4));
+                    } else {
+                        uint32_t ai = (uint32_t)((a_bits >> (pi * 3u)) & 7u);
+                        dst[3] = alpha_lut[ai];
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+static uint8_t *downsample_bgra_2x2(const uint8_t *src, uint32_t sw, uint32_t sh, uint32_t dw,
+                                    uint32_t dh) {
+    uint8_t *dst = (uint8_t *)malloc((size_t)dw * dh * 4u);
+    if (!dst)
+        return NULL;
+    for (uint32_t y = 0; y < dh; ++y) {
+        uint32_t sy0 = y * 2u;
+        uint32_t sy1 = (sy0 + 1u < sh) ? (sy0 + 1u) : sy0;
+        for (uint32_t x = 0; x < dw; ++x) {
+            uint32_t sx0 = x * 2u;
+            uint32_t sx1 = (sx0 + 1u < sw) ? (sx0 + 1u) : sx0;
+            const uint8_t *p[4] = {
+                src + ((size_t)sy0 * sw + sx0) * 4u,
+                src + ((size_t)sy0 * sw + sx1) * 4u,
+                src + ((size_t)sy1 * sw + sx0) * 4u,
+                src + ((size_t)sy1 * sw + sx1) * 4u,
+            };
+            uint32_t sum_a = 0u, wb = 0u, wg = 0u, wr = 0u, sb = 0u, sg = 0u, sr = 0u;
+            for (int k = 0; k < 4; ++k) {
+                uint32_t a = p[k][3];
+                sum_a += a;
+                wb += (uint32_t)p[k][0] * a;
+                wg += (uint32_t)p[k][1] * a;
+                wr += (uint32_t)p[k][2] * a;
+                sb += p[k][0];
+                sg += p[k][1];
+                sr += p[k][2];
+            }
+            uint8_t *o = dst + ((size_t)y * dw + x) * 4u;
+            if (sum_a > 0u) {
+                o[0] = (uint8_t)((wb + sum_a / 2u) / sum_a);
+                o[1] = (uint8_t)((wg + sum_a / 2u) / sum_a);
+                o[2] = (uint8_t)((wr + sum_a / 2u) / sum_a);
+            } else {
+                o[0] = (uint8_t)((sb + 2u) / 4u);
+                o[1] = (uint8_t)((sg + 2u) / 4u);
+                o[2] = (uint8_t)((sr + 2u) / 4u);
+            }
+            o[3] = (uint8_t)((sum_a + 2u) / 4u);
+        }
+    }
+    return dst;
+}
 
 static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
     size_t len = 0;
@@ -250,6 +408,7 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
     uint32_t d3dfmt = 0u;
     uint32_t block_bytes = 0u;
     int need_rb_swap = 0;
+    int force_opaque = 0;
     int is_24 = 0;
 
     if (pf_flags & 0x4u) { /* DDPF_FOURCC */
@@ -295,6 +454,8 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
         d3dfmt = D3DFMT_A8R8G8B8;
         if (rmask == 0x000000ffu && bmask == 0x00ff0000u)
             need_rb_swap = 1;
+        if (!(pf_flags & 0x1u))
+            force_opaque = 1;
     } else if ((pf_flags & 0x40u) && rgb_bits == 24u) { /* DDPF_RGB 24-bit */
         d3dfmt = D3DFMT_A8R8G8B8;
         is_24 = 1;
@@ -332,7 +493,7 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
         if (offset + sz > len)
             break;
 
-        if (is_24 || need_rb_swap) {
+        if (is_24 || need_rb_swap || force_opaque) {
             uint32_t dst_pitch = w * 4u;
             uint32_t dst_sz = dst_pitch * h;
             uint8_t *dst = (uint8_t *)malloc(dst_sz);
@@ -347,11 +508,16 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
                     dst[i * 4u + 1u] = c1;
                     dst[i * 4u + 2u] = need_rb_swap ? c0 : c2;
                     dst[i * 4u + 3u] = 255u;
-                } else {
+                } else if (need_rb_swap) {
                     dst[i * 4u + 0u] = src[i * 4u + 2u];
                     dst[i * 4u + 1u] = src[i * 4u + 1u];
                     dst[i * 4u + 2u] = src[i * 4u + 0u];
-                    dst[i * 4u + 3u] = src[i * 4u + 3u];
+                    dst[i * 4u + 3u] = force_opaque ? 255u : src[i * 4u + 3u];
+                } else {
+                    dst[i * 4u + 0u] = src[i * 4u + 0u];
+                    dst[i * 4u + 1u] = src[i * 4u + 1u];
+                    dst[i * 4u + 2u] = src[i * 4u + 2u];
+                    dst[i * 4u + 3u] = 255u;
                 }
             }
             conv_bufs[l] = dst;
@@ -372,9 +538,58 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
     }
 
     uint32_t tex = 0u;
-    if (actual_mips > 0u)
+    if (actual_mips == 1u && (width > 1u || height > 1u)) {
+        /* Windows D3DX auto-generates mipmaps for single-mip DDS files (146 of
+         * 674 Retouch Graphics v9 files). Decode/copy mip 0 to BGRA8 and build
+         * an alpha-weighted pyramid so walls/fences never alias or darken. */
+        uint8_t *gen_bufs[16] = {0};
+        const uint8_t *gen_ptrs[16] = {0};
+        uint32_t gen_pitches[16] = {0};
+        uint32_t gen_sizes[16] = {0};
+        uint8_t *mip0 = NULL;
+        if (block_bytes) {
+            mip0 = decode_dxt_to_bgra(mip_ptrs[0], width, height, d3dfmt);
+        } else {
+            uint32_t sz0 = width * height * 4u;
+            mip0 = (uint8_t *)malloc(sz0);
+            if (mip0)
+                memcpy(mip0, mip_ptrs[0], sz0);
+        }
+        if (mip0) {
+            gen_bufs[0] = mip0;
+            gen_ptrs[0] = mip0;
+            gen_pitches[0] = width * 4u;
+            gen_sizes[0] = width * height * 4u;
+            uint32_t gen_mips = 1u;
+            uint32_t pw = width, ph = height;
+            while ((pw > 1u || ph > 1u) && gen_mips < 16u) {
+                uint32_t nw = pw > 1u ? (pw >> 1) : 1u;
+                uint32_t nh = ph > 1u ? (ph >> 1) : 1u;
+                uint8_t *next = downsample_bgra_2x2(gen_bufs[gen_mips - 1u], pw, ph, nw, nh);
+                if (!next)
+                    break;
+                gen_bufs[gen_mips] = next;
+                gen_ptrs[gen_mips] = next;
+                gen_pitches[gen_mips] = nw * 4u;
+                gen_sizes[gen_mips] = nw * nh * 4u;
+                ++gen_mips;
+                pw = nw;
+                ph = nh;
+            }
+            tex = d3d9_create_host_texture_2d(dev, width, height, gen_mips, D3DFMT_A8R8G8B8,
+                                              gen_ptrs, gen_pitches, gen_sizes);
+            if (tex)
+                ++g_tex_mipgen;
+            for (uint32_t l = 0; l < 16u; ++l)
+                free(gen_bufs[l]);
+        } else {
+            tex = d3d9_create_host_texture_2d(dev, width, height, actual_mips, d3dfmt, mip_ptrs,
+                                              mip_pitches, mip_sizes);
+        }
+    } else if (actual_mips > 0u) {
         tex = d3d9_create_host_texture_2d(dev, width, height, actual_mips, d3dfmt, mip_ptrs,
                                           mip_pitches, mip_sizes);
+    }
 
     for (uint32_t l = 0; l < 16u; ++l)
         free(conv_bufs[l]);
@@ -572,11 +787,15 @@ static uint32_t get_or_load_hd_tex(uint32_t dev, uint32_t hash) {
         ++g_tex_uploaded;
         if (g_tex_uploaded == 1u || g_tex_uploaded == 10u || g_tex_uploaded == 25u ||
             g_tex_uploaded == 50u || (g_tex_uploaded % 100u) == 0u)
-            fprintf(stderr, "[redux] RetouchGraphics: uploaded %u HD DDS textures (64-bit host)\n",
-                    g_tex_uploaded);
+            fprintf(stderr,
+                    "[redux] RetouchGraphics: uploaded %u HD DDS textures (mipgen=%u failed=%u)\n",
+                    g_tex_uploaded, g_tex_mipgen, g_tex_failed);
     } else {
         e->state = -1;
         ++g_tex_failed;
+        if (g_tex_failed <= 5u)
+            fprintf(stderr, "[redux] RetouchGraphics: failed to load %s (hash=0x%08x)\n", e->path,
+                    hash);
     }
     return e->guest_tex;
 }
@@ -597,13 +816,47 @@ static void bind_hd_slot(X86 *c, uint32_t dev, uint32_t fx, uint32_t tbl, uint32
         redux_fx_set_texture(c, fx, handle, hd);
 }
 
+static void dev_set_texture(X86 *c, uint32_t dev, uint32_t stage, uint32_t tex) {
+    uint32_t vt = rd32(dev);
+    if (!vt || vt >= GUEST_SIZE)
+        return;
+    uint32_t fn = rd32(vt + 0x104u);
+    if (!fn)
+        return;
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], tex);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], stage);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], dev);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn);
+    redux_restore_cpu(c, &saved);
+}
+
 static void apply_hd_bindings(X86 *c, int bind_aux) {
     if (g_in_bind || !redux_flag_enabled(REDUX_FLAG_HD_TEXTURES, 1))
         return;
     uint32_t dev = rd32(REDUX_D3D_DEVICE_PTR);
-    uint32_t shader = rd32(REDUX_CURRENT_SHADER_PTR);
-    if (!dev || dev >= GUEST_SIZE || !shader || shader >= GUEST_SIZE)
+    if (!dev || dev >= GUEST_SIZE)
         return;
+    uint32_t shader = rd32(REDUX_CURRENT_SHADER_PTR);
+    if (!shader || shader >= GUEST_SIZE) {
+        /* Fixed-function path (0x006c68f0): bind HD diffuse via device SetTexture(0). */
+        uint32_t ti = rd32(CUR_TI_DIFF_ADDR);
+        uint32_t hash = (ti && ti < GUEST_SIZE) ? rd32(ti + 0x24u) : 0u;
+        if (!hash)
+            return;
+        g_in_bind = 1;
+        uint32_t hd = get_or_load_hd_tex(dev, hash);
+        if (hd)
+            dev_set_texture(c, dev, 0u, hd);
+        g_in_bind = 0;
+        return;
+    }
     uint32_t tbl = rd32(shader + REDUX_SHADER_TABLE_OFF);
     uint32_t fx = rd32(shader + REDUX_SHADER_EFFECT_OFF);
     if (!tbl || tbl >= GUEST_SIZE || !fx || fx >= GUEST_SIZE)
@@ -613,6 +866,7 @@ static void apply_hd_bindings(X86 *c, int bind_aux) {
     bind_hd_slot(c, dev, fx, tbl, CUR_TI_DIFF_ADDR, SHADER_TBL_DIFF_OFF);
     if (bind_aux) {
         bind_hd_slot(c, dev, fx, tbl, CUR_TI_NORM_ADDR, SHADER_TBL_NORM_OFF);
+        bind_hd_slot(c, dev, fx, tbl, CUR_TI_HEIGHT_ADDR, SHADER_TBL_HEIGHT_OFF);
         bind_hd_slot(c, dev, fx, tbl, CUR_TI_SPEC_ADDR, SHADER_TBL_SPEC_OFF);
     }
     g_in_bind = 0;

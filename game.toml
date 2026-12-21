@@ -108,6 +108,10 @@ instruction_patches = [
     { at = 0x006e70f8, text = "MOV dword ptr [ESP + 0xa0],dword ptr [0x00a1e824]" },
     { at = 0x006e70cc, text = "MOV dword ptr [ESP + 0x80],dword ptr [0x00a1e828]" },
     { at = 0x006e70e2, text = "MOV dword ptr [ESP + 0x90],dword ptr [0x00a1e828]" },
+    # HDReflections: mirror quad vertex color 0xFF808080 (1.0x neutral) instead of
+    # 0xFFFFFFFF (2.0x overbright in FE shader). 006c0a30 already initialized all
+    # 4 vertex colors to 0x80808080; starting EDX at 3 sets only Alpha = 0xFF.
+    { at = 0x006e710e, text = "MOV EDX,0x3" },
     # The widescreen splash, its "press Enter" string and the HD logo.
     { at = 0x005a3080, text = "NOP" },
     { at = 0x005a3141, text = "PUSH 0xc4df3ff2" },

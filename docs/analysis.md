@@ -2105,3 +2105,75 @@ functions (`41,905` entry points, `505/506` jump tables).
   `THUNKS=0`, Challenge `4/70` Bounty, 3D Busted NIS, hotkeys);
   `smoke/pad-race.script` (`58/58`, `19,110` frames, `17,758` audio plays,
   `faults=0`, `THUNKS=0`).
+
+### Rearview mirror, HD texture filtering & DDS mipmap parity fixes
+- **Root causes identified**:
+  1. `kit/host/gpu/vulkan/d3d9_vulkan.cpp` ignored `mods_display_filtering()`
+     (`host.display/texture_filtering`, default `3` = 8x anisotropic) and
+     `D3DSAMP_MIPMAPLODBIAS` (`st[8]`).
+  2. `146/674` `.dds` files in `Retouch Graphics v9` ship with only 1 mip level
+     (Windows relied on D3DX auto-generating mips), and `16/674` are
+     uncompressed 32-bit RGB (`0x41`). `native/redux_textures.c` also omitted
+     `HeightMapTexture` (`0x00982cbc -> +0x844`) and the fixed-function
+     stage-0 `SetTexture` bind when `shader == 0`.
+  3. Fresh profiles left `g_TextureFiltering=0/1`, `g_WorldLodLevel=0/2`,
+     `g_CarEnvironmentMapEnable=0/1`, `g_CarEnvironmentMapUpdateData=0`, and
+     `g_OverBrightEnable=0` below Redux `Settings.ini` defaults.
+  4. Rearview mirror defects:
+     - `mods/core/nfsmw/nfsmw.c` divided `mirror_half` by `g_aspect` twice;
+       `NFSMostWanted.WidescreenFix.asi` (`1001ac70..1001ad2d`) keeps
+       `mirror_half = 130.0f` in 480p-height HUD units because `0x00982b4c`
+       (`COLORWRITEMODE=8`) paints a rounded-corner alpha cutout mask onto
+       `mir_surf.a` covering the outer `±100..±130` margin.
+     - Mirror RT resolution now matches `NFSMWHDReflections.asi` (`3:1`:
+       `bb_h * 0.5 x bb_h / 6`, i.e. `540x180` at 1080p).
+     - `IDI_FE_FX` `ps_1_1` (`0x518334`) doubles vertex RGB (`add r0.rgb, r0, r0`),
+       so `{ at = 0x006e710e, text = "MOV EDX,0x3" }` in `game.toml` keeps
+       vertex color `0xFF808080` (`1.0x` neutral RGB, `1.0x` Alpha).
+     - `native_006e6e40` runs VisualTreatment (`0x006d53d0`) via a scratch
+       ping-pong RT (`s_mirror_vt_tex`/`s_mirror_vt_surf`) + `StretchRect`
+       (which overwrites `mir_surf.a` under `COLORWRITEMODE=7`), then calls
+       `reapply_mirror_alpha_mask()` (`0x00982b4c` via `0x0093de9c` +
+       `0x006cff40` with `COLORWRITEMODE=8`, matching `006dea11..006deaf4`)
+       while keeping vanilla `0x006e7181 PUSH 0x1` (`ALPHABLENDENABLE=1`).
+     - `native_00750b10` wraps `FN_MIRROR_DETAILS` (`0x00503d00`) with the
+       particle shader (`0x0093dec0`) `Begin`/`SetVertexDeclaration`/`End`
+       sequence (`006df47a..006df4d9`), fixing a null call at `0x006c8332`.
+- **Changes**:
+  - `kit/`: `dx/host_d9.h`, `dx/host_d9_default.cpp`, `host/gpu/d3d9_host.cpp`,
+    `host/gpu/vulkan/d3d9_vulkan.cpp` (filtering mode cache key,
+    `maxSamplerLodBias`-clamped `mipLodBias`, trilinear/4x/8x/16x anisotropic
+    sampler upgrade), `host/sdl/main.cpp` (syncs `mods_display_filtering()`).
+  - Main repo: `game.toml` (`0x006e710e`), `mods/core/nfsmw/nfsmw.c`
+    (`mirror_half = 130.0f` and Redux `Settings.ini` defaults),
+    `native/overrides.h` (`FN_006e6e40`, `FN_00750b10`),
+    `native/redux_textures.c` (pure-C DXT1/3/5 decoder + alpha-weighted 2x2
+    mip generator for single-mip DDS, RGB alpha=255, `HeightMapTexture`,
+    fixed-function `SetTexture(0)`), and `native/redux_visuals.c`
+    (`ensure_redux_default_gfx`, `3:1` mirror RT, `native_006e6e40` +
+    `reapply_mirror_alpha_mask`, `native_00750b10`).
+- **Verification**:
+  - `tools/build.py --regenerate --target smoke --jobs 16`: `36384/36391`
+    functions translated (`41905` entry points, `505/506` jump tables, `0`
+    recovery errors); `006e7181 PUSH 0x1` confirmed in `build/recomp/gen/chunk_094.c`.
+  - `tools/build.py --jobs 16`: packaged `build/package/SpeedRecomp/SpeedRecomp`
+    (`BUILD_RC=0`).
+  - `pytest -q tests`: `10 passed in 0.04s`.
+  - `ctest --test-dir build/cmake/linux -R "d3d9_raster_tests|pad_tests|keypad_tests|controls_tests"`:
+    `4/4 passed` (`0.26s`).
+  - Isolated `pop_smoke` with fresh `registry.json` (`host.display/texture_filtering=3`):
+    - `1920x1080` (`RECOMP_GPU_VALIDATE=1`, `build/verify-visual-fix/race-1080p.script`):
+      `RC=0`, `guest exit code: 0`, `undeliverable calls: none`,
+      `all expectations met`, `faults=0`, `0` `VUID-`, `0` `guest thunk ... stopped`,
+      `mirror=540x180`, `RetouchGraphics: uploaded 50+ HD DDS textures (mipgen=22 failed=0)`.
+    - `2560x1080` (`smoke/quick-race.script`):
+      `RC=0`, `guest exit code: 0`, `undeliverable calls: none`,
+      `all expectations met`, `faults=0`, `0` `guest thunk ... stopped`,
+      `mirror=540x180`, `RetouchGraphics: uploaded 100 HD DDS textures (mipgen=33 failed=0)`,
+      `ForceLODA=1 active for ESTILO`.
+  - Visual inspection of full PNGs and zoomed mirror/world crops at both
+    `1920x1080` and `2560x1080`: mirror fits edge-to-edge inside the curved
+    bezel with rounded corners (zero gaps, zero outer rectangular flaps),
+    balanced brightness/VisualTreatment colors matching the main scene, sharp
+    anisotropic asphalt/brick/concrete/grass/foliage textures with clean
+    mipmaps, and no top cyan line.

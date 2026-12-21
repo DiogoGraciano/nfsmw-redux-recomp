@@ -371,16 +371,35 @@ static void load_settings(const PopModApi *api, pop_cpu_v1 *cpu, PopHookInvocati
     }
     api->guest_write_u32(api, RESOLUTION_INDEX, (uint32_t)index);
     /* Fresh profiles without saved registry keys default to 0, which skips
-     * CreateShadowMap (0x006bd7c0 checks g_ShadowDetail > 0). Enable them so
-     * Redux's 4096^2 shadow map and HD reflections initialize on first boot. */
+     * CreateShadowMap (0x006bd7c0 checks g_ShadowDetail > 0) and leaves world
+     * LOD / anisotropic filtering disabled. Apply Redux Settings.ini defaults. */
+    uint32_t perf = get_u32(0x00982c00u);
+    if (perf == 0u)
+        api->guest_write_u32(api, 0x00982c00u, 5u); /* g_PerformanceLevel */
     if (setting("shadow_res", 4096) >= 1024 && get_u32(0x00901830u) == 0u)
         api->guest_write_u32(api, 0x00901830u, 2u); /* g_ShadowDetail */
     if (setting("hd_reflections", 1)) {
         if (get_u32(0x009017d4u) == 0u)
             api->guest_write_u32(api, 0x009017d4u, 3u); /* g_RoadReflectionEnable */
         if (get_u32(0x009017b8u) == 0u)
-            api->guest_write_u32(api, 0x009017b8u, 1u); /* g_CarEnvironmentMapEnable */
+            api->guest_write_u32(api, 0x009017b8u, 3u); /* g_CarEnvironmentMapEnable */
+        if (get_u32(0x009017bcu) == 0u)
+            api->guest_write_u32(api, 0x009017bcu, 3u); /* g_CarEnvironmentMapUpdateData */
     }
+    if (get_u32(0x009017f4u) == 0u)
+        api->guest_write_u32(api, 0x009017f4u, 3u); /* g_WorldLodLevel */
+    if (get_u32(0x009017f8u) == 0u)
+        api->guest_write_u32(api, 0x009017f8u, 1u); /* g_CarLodLevel */
+    if (get_u32(0x00901818u) == 0u || (perf == 0u && get_u32(0x00901818u) < 2u))
+        api->guest_write_u32(api, 0x00901818u, 2u); /* g_TextureFiltering (anisotropic) */
+    if (get_u32(0x009017fcu) == 0u)
+        api->guest_write_u32(api, 0x009017fcu, 1u); /* g_OverBrightEnable */
+    if (get_u32(0x00901810u) == 0u)
+        api->guest_write_u32(api, 0x00901810u, 1u); /* g_RainEnable */
+    if (get_u32(0x009017ecu) == 0u)
+        api->guest_write_u32(api, 0x009017ecu, 1u); /* g_ParticleSystemEnable */
+    if (setting("visual_treatment", 1) && get_u32(0x00901828u) == 0u)
+        api->guest_write_u32(api, 0x00901828u, 1u); /* g_VisualTreatment */
 }
 
 /* The option's labels: the game has strings for its own six sizes only. */
@@ -430,9 +449,10 @@ static void apply_resolution(uint32_t w, uint32_t h) {
     put_float(HUD_CENTRE_X, centre);
     put_float(AUTOSCULPT_SCALE, 480.0f * g_aspect);
     put_float(ARREST_BLUR, (1.0f / 640.0f) * ((4.0f / 3.0f) / g_aspect));
-    float mirror_half = 135.0f * (4.0f / 3.0f) / g_aspect;
-    if (mirror_half > 130.0f)
-        mirror_half = 130.0f;
+    /* Matches NFSMostWanted.WidescreenFix.asi (centre +- 130.0 in 480p-height
+     * HUD units). The 0x00982b4c rounded alpha mask clips the outer margin
+     * cleanly behind the curved bezel across all aspect ratios. */
+    float mirror_half = 130.0f;
     put_float(SLOT_MIRROR_A, centre + mirror_half);
     put_float(SLOT_MIRROR_B, centre - mirror_half);
     put_float(SLOT_SHADOW_H, g_hor);

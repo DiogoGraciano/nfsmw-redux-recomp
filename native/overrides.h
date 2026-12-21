@@ -31,6 +31,8 @@
 #define FN_006c86b0 native_006c86b0 /* GetShadowMapWidth: match allocated shadow map res */
 #define FN_006c86c0 native_006c86c0 /* GetShadowMapHeight: match allocated shadow map res */
 #define FN_006bd7c0 native_006bd7c0 /* CreateRenderTargets: apply HD dims before alloc */
+#define FN_006e6e40 native_006e6e40 /* HDReflections: mirror RestoreVisualTreatment */
+#define FN_00750b10 native_00750b10 /* HDReflections: mirror RestoreDetails */
 #define FN_006c6cc0 native_006c6cc0 /* RetouchGraphics v9 diffuse texture bind */
 #define FN_006c6d10 native_006c6d10 /* RetouchGraphics v9 multi-slot texture bind */
 #define FN_006d6cf0 native_006d6cf0 /* NextGenShaderValues + GenericTextures + frame ticks */
