@@ -49,7 +49,8 @@
 #define FN_007a6490 native_007a6490 /* Unlimiter: RimBrands hash lookup */
 #define FN_0058a9f0 native_0058a9f0 /* Unlimiter: BonusCarsHook */
 #define FN_00751540 native_00751540 /* Unlimiter: RandomPartsHook guard */
-#define FN_00756e90 native_00756e90 /* Unlimiter: AddOnCopsDamageFix guard */
+#define FN_00756e90 native_00756e90 /* Unlimiter: AddOnCopsDamageFix guard + paired parts */
+#define FN_006703b0 native_006703b0 /* ExtraOptions: player Headlights H toggle */
 #define FN_0058fea0 native_0058fea0 /* RaceFixes: QuickRaceModeSelectMenuHook */
 #define FN_0056e090 native_0056e090 /* RaceFixes: extra mode icon hashes */
 #define FN_0056e010 native_0056e010 /* RaceFixes: extra mode label hashes */

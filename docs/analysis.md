@@ -132,6 +132,29 @@ see the section below once a run has been recorded.
 
 Recorded runs of the pipeline against this executable, newest first.
 
+#### 2026-12-21: Front car headlights fix & scenery-destruction FPS optimization
+
+- **Front car headlights (`game.toml`, `native/redux_unlimiter.c`, `native/overrides.h`, `native/redux_extra_options.c`)**:
+  1. **Texture-slot patches (`game.toml`)**: `CarRenderInfo::CreateUsedCarTextureInfo` at `0x00751b89`/`0x00751b8f` read `RideInfo->parts[0x40]` (`+0x148`) and `parts[0x41]` (`+0x14c`). Because Redux `GLOBAL/GlobalB.lzc` repurposes slot `0x40` for custom Unlimiter tires, the tire part's `TEXTURE_NAME` clobbered the car's `"%s_KIT00_HEADLIGHT"` base hash, leaving `HEADLIGHT_LEFT/RIGHT` and `HEADLIGHT_GLASS_LEFT/RIGHT` pitch-black (`#000000`). Added the verified `NFSMWUnlimiter.asi` (`0x1000c55d..0x1000c635`) patches: `0x00751b89` -> `MOV EDX,dword ptr [EAX + 0xc4]` (`LEFT_HEADLIGHT`, slot `0x1f`) and `0x00751b8f` -> `MOV EAX,dword ptr [EAX + 0xbc]` (`LEFT_BRAKELIGHT`, slot `0x1d`).
+  2. **Paired part synchronization (`native/redux_unlimiter.c`)**: extended `native_00756e90` (`RideInfo::SetPart`) to synchronize paired headlight (`0x1f` -> `0x20`/`0x28`/`0x29`), brakelight (`0x1d` -> `0x1e`/`0x26`/`0x27`), and side-mirror (`0x21` -> `0x2a`) parts via `CarPartDatabase::NewGetCarPart` (`0x00747c40`), matching `NFSMWUnlimiter.asi @ 0x10007870` while preserving the `AddOnCopsDamageFix` guard on slot `0x17`.
+  3. **Real `H`/`O` light toggles (`native/overrides.h`, `native/redux_extra_options.c`)**: wired `H` (headlights, bitmask `0x7`, default ON) and `O` (cop lights, bitmask `0x7000`) to the player `PVehicle` light interface (`0x0092cd24`/`0x0092cd28` matched against `0x0092d888`, offset `+0x9c`), and overrode `0x006703b0` (`PVehicle::UpdateLightState`) so player headlights remain off after toggling off with `H`.
+- **Scenery-destruction FPS (`kit/host/gpu/vulkan/d3d9_vulkan.cpp`, `kit/host/gpu/d3d9_host.cpp`, `native/redux_visuals.c`, `native/redux_textures.c`)**:
+  1. **Dynamic VB/IB ring-slice upload (`d3d9_vulkan.cpp`)**: buffers updated while in flight (`<= 4 MiB`) now sub-allocate transient slices from `cur_->ring` via `resolve_buffer()` instead of allocating/retiring `HostBuffer`s (`vkCreateBuffer`/`vkAllocateMemory`) per particle emitter draw; larger buffers fall back to `spares`.
+  2. **Persistent `VkPipelineCache` (`d3d9_vulkan.cpp`)**: loads and atomically saves `<profile>/d3d9-vk-pipeline.cache` (via `os_mkstemp`/`os_rename`) periodically every 300 frames and on teardown (`D3D9_NO_PIPELINE_CACHE` disables).
+  3. **Non-blocking desktop occlusion queries (`d3d9_host.cpp`)**: added `threaded()`, published finished queries inside `sync()` on desktop/non-threaded paths, and switched `host_d9_query_result()` to `query_peek()` whenever `threaded()` is true (`2.00` -> `1.00` sync/frame).
+  4. **Mirror particles gating (`native/redux_visuals.c`)**: gated the rearview mirror particle pass (`0x00503d00`) on `cfg->refl_restore_details >= 2` (matching `NFSMWHDReflections.ini`: `1 = Lights and Shadows | 2 = and Particle Effects`).
+  5. **HD effect DDS deduplication & pre-warming (`native/redux_textures.c`)**: `get_or_load_hd_tex()` now reuses already-uploaded textures with identical `e->path` (eliminating 5× duplicate 5.4 MB `FX_SPARK01_ADDITIVE.dds` loads), and `ensure_generic_textures()` pre-warms matching `/EFFECTS/{FX_SPARK,FX_LEAF,HEADLIGHT,SMASH}*` entries (9 entries warmed at startup).
+- **Verification**:
+  - `kit/tools/format.py --write` (restored 6 unrelated pre-existing kit files), `tools/build.py --regenerate` + `--target smoke`: exit `0`.
+  - `pytest tests/test_game_config.py -v`: `7 passed`.
+  - `tools/test.py`: `693 passed, 3 skipped in 31.31s`.
+  - Native binaries: `host_tests --d3d9-gpu` `243/243`, `d3d9_raster_tests` `271/271`, `d3d9_device_tests` (`RECOMP_CS=0`) `1658/1658`, `pad_tests`/`keypad_tests`/`controls_tests` passed. (Pre-existing unrelated failures noted: `gpu_vulkan_tests` `71/72` at `gpu_contract_tests.cpp:241`; `tools/test.py --native` failed linking `hardening_tests` without host libs; `d3d9_device_tests` with default `RECOMP_CS=1` failed 143 checks and hung.)
+  - Showroom capture with `RECOMP_GPU_VALIDATE=1`: exit `0`, **`0` `VUID-` errors**, `9` effect HD DDS entries pre-warmed, `d3d9-vk-pipeline.cache` created (`53372` B), visually confirmed Corolla GT-S, Fiat Punto, and Civic Si front headlights render bright reflectors, bulbs, and amber lenses (previously `#000000` black holes on Corolla/Punto).
+  - Quick Race smash benchmarks (`RECOMP_D3D9_STATS=1`, active driving confirmed visually):
+    - **Baseline (before)**: `120.1 -> 86.0 fps` (**-34.1 fps** on 2 props, `1891 -> 2141 draws/frame`), `2.00 -> 2.01 syncs/frame (1.18 -> 2.09 ms)`, `game thread 6.25 -> 8.15 ms (+1.90 ms)`, `gpu 5.61 -> 6.57 ms (+0.96 ms)`.
+    - **Cold run (after, concurrent test build)**: `99.4 -> 87.0 fps` (`3407 -> 3345 draws/frame`), `1.00 -> 1.01 syncs/frame (0.27 -> 0.56 ms)`, `d3d9-vk-pipeline.cache` saved (`120200` B), `ExtraOptions: Headlights=0 (iface=0x011773fc)` logged on `H`, oncoming SUV headlights crisp in rearview mirror.
+    - **Warm solo run (after, `d3d9-vk-pipeline.cache` `126952` B)**: `89.5 -> 82.7 fps` (**-6.8 fps** on collision at `3992 -> 3849 draws/frame`, >2× denser view than baseline), `1.01 syncs/frame (0.26 -> 0.49 ms)`, `game thread 10.19 -> 10.79 ms (+0.60 ms)`, `gpu 7.14 -> 7.44 ms (+0.30 ms)`; returning to `1784 draws/frame` hit `120.0 fps`, `game thread 6.17 ms`, `gpu 5.99 ms`, `syncs 1.00 (0.28 ms)`.
+
 #### 2026-12-21: Pitch-black `ps_1_x` shadow fix, HD reflection shader restore, shadow bias slot collision, and VT-off mirror mask
 
 - **Root causes fixed**:

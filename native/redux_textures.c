@@ -780,6 +780,16 @@ static uint32_t get_or_load_hd_tex(uint32_t dev, uint32_t hash) {
     if (e->state < 0)
         return 0u;
 
+    for (uint32_t i = 0; i < TEX_MAP_BUCKETS; ++i) {
+        const TexMapEntry *o = &g_tex_map[i];
+        if (o->used && o->state == 1 && o->guest_tex != 0u && o->path &&
+            strcmp(o->path, e->path) == 0) {
+            e->guest_tex = o->guest_tex;
+            e->state = 1;
+            return e->guest_tex;
+        }
+    }
+
     uint32_t tex = load_dds_to_host(dev, e->path);
     if (tex) {
         e->guest_tex = tex;
@@ -931,6 +941,25 @@ static void ensure_generic_textures(uint32_t dev) {
             "[redux] GenericTextures: SFX_WAVES_NORM=%s 2DNOISE=%s WATER_R0_NORMAL=%s\n",
             g_generic_wave_norm ? "ok" : "miss", g_generic_2d_noise ? "ok" : "miss",
             g_generic_water_norm ? "ok" : "miss");
+
+    if (redux_flag_enabled(REDUX_FLAG_HD_TEXTURES, 1)) {
+        if (!g_tex_map_ready)
+            redux_textures_init();
+        unsigned warmed = 0;
+        for (uint32_t i = 0; i < TEX_MAP_BUCKETS; ++i) {
+            const TexMapEntry *e = &g_tex_map[i];
+            if (!e->used || e->state != 0 || !e->path)
+                continue;
+            if (strstr(e->path, "/EFFECTS/FX_SPARK") || strstr(e->path, "/EFFECTS/FX_LEAF") ||
+                strstr(e->path, "/EFFECTS/HEADLIGHT") || strstr(e->path, "/EFFECTS/SMASH")) {
+                if (get_or_load_hd_tex(dev, e->hash))
+                    ++warmed;
+            }
+        }
+        if (warmed > 0)
+            fprintf(stderr, "[redux] RetouchGraphics: pre-warmed %u effect HD DDS entries\n",
+                    warmed);
+    }
 }
 
 static void ngg_cache_shader(X86 *c, struct NggShaderCache *sc, uint32_t fx) {

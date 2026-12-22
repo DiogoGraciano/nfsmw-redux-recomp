@@ -732,7 +732,8 @@ void native_00750b10(X86 *c) {
         /* 0x00503d00 expects the particle shader (0x0093dec0) active, matching 006df47a..006df4d9. */
         uint32_t shader = rd32(PARTICLE_SHADER_PTR);
         uint32_t dev = rd32(REDUX_D3D_DEVICE_PTR);
-        if (rd32(GFX_PARTICLES) != 0u && shader && shader < GUEST_SIZE && dev && dev < GUEST_SIZE) {
+        if (cfg->refl_restore_details >= 2 && rd32(GFX_PARTICLES) != 0u && shader &&
+            shader < GUEST_SIZE && dev && dev < GUEST_SIZE) {
             uint32_t sh_vt = rd32(shader);
             uint32_t fx = rd32(shader + 0x48u);
             uint32_t decl = rd32(shader + 0x4cu);

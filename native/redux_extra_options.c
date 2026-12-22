@@ -38,7 +38,13 @@
 #define EO_ADDR_SKIP_NISS         0x00926140u /* uint8 */
 #define EO_ADDR_ALWAYS_RAIN       0x00926144u /* uint8 */
 #define EO_ADDR_UNFOCUSED         0x00982c50u /* uint8 (0 = focused) */
+#define EO_ADDR_VEHICLE_COUNT     0x0092cd24u /* int32 active vehicle count */
+#define EO_ADDR_RENDERABLE_ARR    0x0092cd28u /* array of PVehicle light interfaces (pv + 0xac) */
+#define EO_ADDR_LOCAL_PLAYER      0x0092d888u /* IPlayer* */
+#define EO_LIGHT_MASK_OFF         0x9cu       /* 0x7 = headlights, 0x7000 = cop lights */
 #define FN_TOGGLE_COPS            0x00604f40u /* cdecl (int on) */
+
+void native_006703b0(X86 *c);
 
 static int s_last_unlock_key = 0;
 static int s_last_freeze_cam_key = 0;
@@ -53,7 +59,8 @@ static int s_last_headlights_key = 0;
 static int s_heat_hack_on = 0;
 static int s_cur_heat = 1;
 static int s_cop_lights_on = 0;
-static int s_headlights_on = 0;
+static int s_headlights_on = 1;
+static uint32_t s_player_light_iface = 0u;
 static int s_last_deadzone_pct = -1;
 static int s_last_rumble_on = -1;
 
@@ -83,6 +90,55 @@ static void call_cdecl1(X86 *c, uint32_t fn_addr, uint32_t arg0) {
     wr32(c->r[R_ESP], REDUX_RET_SITE);
     recomp_call(c, fn_addr);
     redux_restore_cpu(c, &saved);
+}
+
+static uint32_t call_vtable_get_simable(X86 *c, uint32_t obj) {
+    if (obj <= 0x10000u || obj + 4u >= GUEST_SIZE)
+        return 0u;
+    uint32_t vt = rd32(obj);
+    if (vt <= 0x10000u || vt + 8u >= GUEST_SIZE)
+        return 0u;
+    uint32_t fn = rd32(vt + 4u);
+    if (!fn)
+        return 0u;
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ECX] = obj;
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn);
+    uint32_t res = c->r[R_EAX];
+    redux_restore_cpu(c, &saved);
+    return res;
+}
+
+static uint32_t find_player_light_iface(X86 *c) {
+    int32_t count = (int32_t)rd32(EO_ADDR_VEHICLE_COUNT);
+    uint32_t player = rd32(EO_ADDR_LOCAL_PLAYER);
+    if (count <= 0 || count > 256 || player <= 0x10000u || player >= GUEST_SIZE)
+        return 0u;
+    uint32_t player_sim = call_vtable_get_simable(c, player);
+    if (!player_sim)
+        return 0u;
+    for (int32_t i = 0; i < count; ++i) {
+        uint32_t obj = rd32(EO_ADDR_RENDERABLE_ARR + (uint32_t)i * 4u);
+        if (obj <= 0x10000u || obj >= GUEST_SIZE)
+            continue;
+        if (call_vtable_get_simable(c, obj) == player_sim)
+            return obj;
+    }
+    return 0u;
+}
+
+/* PVehicle::UpdateLightState (thiscall, 0 args): vanilla re-enables bits 0x7
+ * every frame when INIS == 0; keep them off for the player car after H toggles off. */
+void native_006703b0(X86 *c) {
+    uint32_t pv = c->r[R_ECX];
+    fn_006703b0(c);
+    if (!s_headlights_on && pv > 0x10000u && pv + 0x14cu < GUEST_SIZE &&
+        s_player_light_iface == pv + 0xacu) {
+        wr32(pv + 0x148u, rd32(pv + 0x148u) & ~7u);
+    }
 }
 
 void redux_extra_options_apply_startup(void) {
@@ -217,6 +273,11 @@ void redux_extra_options_tick(X86 *c) {
 
     /* In-race hotkeys (GameFlowState == 6). */
     int in_race = (rd32(EO_ADDR_GAME_FLOW_STATE) == 6u);
+    if (!in_race) {
+        s_player_light_iface = 0u;
+        s_headlights_on = 1;
+        s_cop_lights_on = 0;
+    }
     if (key_edge(cfg->eo_vk_freeze_cam, &s_last_freeze_cam_key) && in_race) {
         uint8_t next = rd8(EO_ADDR_FREEZE_CAMERA) ? 0u : 1u;
         wr8(EO_ADDR_FREEZE_CAMERA, next);
@@ -241,10 +302,25 @@ void redux_extra_options_tick(X86 *c) {
     }
     if (key_edge(cfg->eo_vk_cop_lights, &s_last_cop_lights_key) && in_race) {
         s_cop_lights_on = !s_cop_lights_on;
-        fprintf(stderr, "[redux] ExtraOptions: CopLights=%d\n", s_cop_lights_on);
+        uint32_t iface = find_player_light_iface(c);
+        s_player_light_iface = iface;
+        if (iface > 0x10000u && iface + EO_LIGHT_MASK_OFF + 4u < GUEST_SIZE) {
+            uint32_t cur = rd32(iface + EO_LIGHT_MASK_OFF);
+            wr32(iface + EO_LIGHT_MASK_OFF,
+                 s_cop_lights_on ? (cur | 0x7000u) : (cur & ~0x7000u));
+        }
+        fprintf(stderr, "[redux] ExtraOptions: CopLights=%d (iface=0x%08x)\n", s_cop_lights_on,
+                iface);
     }
     if (key_edge(cfg->eo_vk_headlights, &s_last_headlights_key) && in_race) {
         s_headlights_on = !s_headlights_on;
-        fprintf(stderr, "[redux] ExtraOptions: Headlights=%d\n", s_headlights_on);
+        uint32_t iface = find_player_light_iface(c);
+        s_player_light_iface = iface;
+        if (iface > 0x10000u && iface + EO_LIGHT_MASK_OFF + 4u < GUEST_SIZE) {
+            uint32_t cur = rd32(iface + EO_LIGHT_MASK_OFF);
+            wr32(iface + EO_LIGHT_MASK_OFF, s_headlights_on ? (cur | 7u) : (cur & ~7u));
+        }
+        fprintf(stderr, "[redux] ExtraOptions: Headlights=%d (iface=0x%08x)\n", s_headlights_on,
+                iface);
     }
 }

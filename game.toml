@@ -250,6 +250,10 @@ instruction_patches = [
     { at = 0x007b123d, text = "NOP" },
     { at = 0x007b92dc, text = "NOP" },
     { at = 0x007bc28c, text = "NOP" },
+    # NFSMWUnlimiter: read headlight/brakelight texture overrides from LEFT_HEADLIGHT (0x1f -> +0xc4)
+    # and LEFT_BRAKELIGHT (0x1d -> +0xbc) instead of slot 0x40 (+0x148, repurposed for custom tires).
+    { at = 0x00751b89, text = "MOV EDX,dword ptr [EAX + 0xc4]" },
+    { at = 0x00751b8f, text = "MOV EAX,dword ptr [EAX + 0xbc]" },
 ]
 data_seeds = [
     # The redirected camera slots hold the originals' values when core.nfsmw's

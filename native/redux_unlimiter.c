@@ -19,8 +19,10 @@ void native_00756e90(X86 *c);
 #define VLT_DB_PTR              0x009b09d4u
 #define UNLOCK_ALL_BYTE         0x00926124u
 
-#define FN_GET_CAR_INFO 0x0051e1a0u /* thiscall (id, 0, 0) into ECX out record */
-#define FN_FREE_CAR_INF 0x0045a430u /* thiscall */
+#define FN_GET_CAR_INFO     0x0051e1a0u /* thiscall (id, 0, 0) into ECX out record */
+#define FN_FREE_CAR_INF     0x0045a430u /* thiscall */
+#define CAR_PART_DB_PTR     0x009b26a8u
+#define FN_NEW_GET_CAR_PART 0x00747c40u /* thiscall (car_id, slot, name_hash, 0, -1), ret 0x14 */
 
 /* Dedicated 48-byte manufacturer name return buffer inside 0x00a1edd0..0x00a1edff
  * (strictly below SLOT_STR_SCRATCH=0x00a1ee00 and animation_counter=0x00a1ef00). */
@@ -256,14 +258,137 @@ void native_00751540(X86 *c) {
     fn_00751540(c);
 }
 
-/* AddOnCopsDamageFix guard (thiscall, ret 0xc): prevents out-of-bounds reads
- * when add-on cop vehicles resolve damage/decal hashes for slot 0x17. */
+typedef struct {
+    uint32_t slot;
+    uint32_t offset;
+    const char *suffix;
+} PairedPartTarget;
+
+static uint32_t call_new_get_car_part(X86 *c, uint32_t car_id, uint32_t slot, uint32_t hash) {
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ECX] = CAR_PART_DB_PTR;
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], 0xffffffffu);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], 0u);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], hash);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], slot);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], car_id);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, FN_NEW_GET_CAR_PART);
+    uint32_t res = c->r[R_EAX];
+    redux_restore_cpu(c, &saved);
+    return res;
+}
+
+static void sync_paired_light_parts(X86 *c, uint32_t self, uint32_t slot, uint32_t part) {
+    static const PairedPartTarget kHeadlightPairs[] = {
+        {0x20u, 0xc8u, "LEFT_HEADLIGHT_GLASS"},
+        {0x28u, 0xe8u, "RIGHT_HEADLIGHT"},
+        {0x29u, 0xecu, "RIGHT_HEADLIGHT_GLASS"},
+    };
+    static const PairedPartTarget kBrakelightPairs[] = {
+        {0x1eu, 0xc0u, "LEFT_BRAKELIGHT_GLASS"},
+        {0x26u, 0xe0u, "RIGHT_BRAKELIGHT"},
+        {0x27u, 0xe4u, "RIGHT_BRAKELIGHT_GLASS"},
+    };
+    static const PairedPartTarget kMirrorPairs[] = {
+        {0x2au, 0xf0u, "RIGHT_SIDE_MIRROR"},
+    };
+
+    const char *primary_suffix = NULL;
+    const PairedPartTarget *targets = NULL;
+    size_t target_count = 0;
+
+    if (slot == 0x1fu) {
+        primary_suffix = "LEFT_HEADLIGHT";
+        targets = kHeadlightPairs;
+        target_count = sizeof(kHeadlightPairs) / sizeof(kHeadlightPairs[0]);
+    } else if (slot == 0x1du) {
+        primary_suffix = "LEFT_BRAKELIGHT";
+        targets = kBrakelightPairs;
+        target_count = sizeof(kBrakelightPairs) / sizeof(kBrakelightPairs[0]);
+    } else if (slot == 0x21u) {
+        primary_suffix = "LEFT_SIDE_MIRROR";
+        targets = kMirrorPairs;
+        target_count = sizeof(kMirrorPairs) / sizeof(kMirrorPairs[0]);
+    } else {
+        return;
+    }
+
+    uint32_t arr = rd32(CAR_TYPE_INFO_ARRAY_PTR);
+    uint32_t count = rd32(SLOT_CAR_COUNT);
+    uint32_t car_id = rd32(self);
+    if (arr <= 0x10000u || car_id >= count)
+        return;
+
+    if (part == 0u) {
+        for (size_t i = 0; i < target_count; ++i)
+            wr32(self + targets[i].offset, 0u);
+        return;
+    }
+
+    if (part <= 0x10000u || part + 4u >= GUEST_SIZE)
+        return;
+
+    char car_name[32];
+    redux_read_guest_cstr(arr + car_id * CAR_TYPE_INFO_STRIDE, car_name, sizeof car_name);
+    if (!car_name[0])
+        return;
+
+    uint32_t part_hash = rd32(part);
+    char prefix[64];
+    char full[128];
+    int matched = 0;
+
+    snprintf(prefix, sizeof prefix, "%s_", car_name);
+    snprintf(full, sizeof full, "%s%s", prefix, primary_suffix);
+    if (redux_bstring_hash(full) == part_hash)
+        matched = 1;
+
+    if (!matched) {
+        snprintf(prefix, sizeof prefix, "%s_KIT00_", car_name);
+        snprintf(full, sizeof full, "%s%s", prefix, primary_suffix);
+        if (redux_bstring_hash(full) == part_hash)
+            matched = 1;
+    }
+
+    if (!matched) {
+        for (int style = 0; style <= 99; ++style) {
+            snprintf(prefix, sizeof prefix, "%s_STYLE%02d_", car_name, style);
+            snprintf(full, sizeof full, "%s%s", prefix, primary_suffix);
+            if (redux_bstring_hash(full) == part_hash) {
+                matched = 1;
+                break;
+            }
+        }
+    }
+
+    if (!matched)
+        return;
+
+    for (size_t i = 0; i < target_count; ++i) {
+        snprintf(full, sizeof full, "%s%s", prefix, targets[i].suffix);
+        uint32_t res = call_new_get_car_part(c, car_id, targets[i].slot, redux_bstring_hash(full));
+        wr32(self + targets[i].offset, res);
+    }
+}
+
+/* RideInfo::SetPart (thiscall, ret 0xc): AddOnCopsDamageFix guard for slot 0x17
+ * plus paired headlight/brakelight/side-mirror synchronization matching
+ * NFSMWUnlimiter.asi @ 0x10007870. */
 void native_00756e90(X86 *c) {
     const ReduxConfig *cfg = redux_config_get();
     uint32_t self = c->r[R_ECX];
+    uint32_t esp = c->r[R_ESP];
+    uint32_t slot = rd32(esp + 4u);
+    uint32_t part = rd32(esp + 8u);
     if (cfg->unl_addon_cops_damage_fix && self != 0u) {
-        uint32_t esp = c->r[R_ESP];
-        uint32_t slot = rd32(esp + 4u);
         uint32_t count = rd32(SLOT_CAR_COUNT);
         uint32_t car_id = rd32(self);
         if (slot == 0x17u && (rd32(CAR_TYPE_INFO_ARRAY_PTR) == 0u || car_id >= count)) {
@@ -273,6 +398,8 @@ void native_00756e90(X86 *c) {
             return;
         }
     }
+    if (self > 0x10000u && (slot == 0x1fu || slot == 0x1du || slot == 0x21u))
+        sync_paired_light_parts(c, self, slot, part);
     fn_00756e90(c);
 }
 
