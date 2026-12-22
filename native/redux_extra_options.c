@@ -42,6 +42,7 @@
 #define DDAY_CHECK_RET_2          0x00531fb7u
 #define USER_PROFILE_MGR          0x0091cf90u
 #define GMANAGER_PTR              0x0091e00cu
+#define CAREER_FLAG_INTRO_DONE    0x00000020u /* CareerProfile::flags bit 5 (005302c0 / 00612490) */
 #define FN_ACTIVATE_MILESTONES_BIN 0x005e46f0u /* thiscall (uint32_t bin), ret 4 */
 #define FN_ACTIVATE_SPEEDTRAPS_BIN 0x005e9d60u /* thiscall (uint32_t bin), ret 4 */
 #define EO_ADDR_VEHICLE_COUNT     0x0092cd24u /* int32 active vehicle count */
@@ -357,9 +358,12 @@ void native_005dca70(X86 *c) {
 }
 
 /* CareerProfile::Load (0x005ac950, thiscall, ret 8, this = career + 0xa8):
- * recover saves whose current_bin is 1..15 but all milestones for that bin are
- * stuck at state 1 (never activated by EAdvanceBlacklistBin while 0x00926125 /
- * 0x00926126 were miswritten as ShowPursuitCops/ShowNonPursuitCops). */
+ * recover pre-b7e3a2e saves whose current_bin is 1..15 (created while
+ * 0x00926125 / 0x00926126 were miswritten as ShowPursuitCops/ShowNonPursuitCops):
+ *   1. Ensure CareerIntroDone (0x20) is set so SkipCareerIntro (0x00612490)
+ *      does not disable cops (SetCopsEnabled(0) -> 0x0090d5ec = 1) and stall
+ *      pursuit world-load state 7 (0x006eef20) on the LOADING screen forever.
+ *   2. Activate bin milestones/speedtraps if all for cur_bin are stuck at state 1. */
 void native_005ac950(X86 *c) {
     uint32_t self = c->r[R_ECX];
     fn_005ac950(c);
@@ -368,6 +372,13 @@ void native_005ac950(X86 *c) {
     uint8_t cur_bin = rd8(self + 8u);
     if (cur_bin < 1u || cur_bin > 15u)
         return;
+    uint32_t cflags = rd32(self + 4u);
+    if ((cflags & CAREER_FLAG_INTRO_DONE) == 0u) {
+        wr32(self + 4u, cflags | CAREER_FLAG_INTRO_DONE);
+        fprintf(stderr,
+                "[redux] CareerLoad: set CareerIntroDone flag (0x20) for blacklist bin %u\n",
+                (unsigned)cur_bin);
+    }
     uint32_t gm = rd32(GMANAGER_PTR);
     if (gm <= 0x10000u || gm + 0xb4u >= GUEST_SIZE)
         return;
