@@ -92,6 +92,23 @@ class NfsmwConfigTests(unittest.TestCase):
                                  ("STREAM_RING_SIZE", "32u")):
                 self.assertRegex(text, r"#define %s %s\b" % (macro, value), name)
 
+    def test_native_pad_configuration(self):
+        """Native DirectInput XInputNative layout with centered half-axis triggers."""
+        self.assertEqual(self.cfg["controls"]["pad"], "native")
+        native = self.cfg["controls"]["native"]
+        self.assertTrue(native["dinput"])
+        self.assertFalse(native["xinput"])
+        self.assertFalse(native["attached_only"])
+        self.assertTrue(native["centered_triggers"])
+        self.assertEqual(native["axes"], ["x", "y", "rx", "ry", "z", "rz"])
+        self.assertEqual(
+            native["buttons"],
+            ["cross", "circle", "square", "triangle", "l1", "r1",
+             "select", "start", "l3", "r3", "l2", "r2", "ps"],
+        )
+        self.assertIn("#define RECOMP_CONTROLS_PAD 2", self.header)
+        self.assertIn("#define RECOMP_CONTROLS_NATIVE_CENTERED_TRIGGERS 1", self.header)
+
     def test_mapped_pad_reaches_every_driving_action(self):
         """The default PC keys (the key table at 0x008f6d80) for each action."""
         mapped = self.cfg["controls"]["mapped"]

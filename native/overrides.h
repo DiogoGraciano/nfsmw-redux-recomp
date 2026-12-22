@@ -121,5 +121,7 @@
 #define FN_007ae8a0 native_007ae8a0 /* RaceFixes: ChallengeSeriesFixes icon */
 #define FN_007aa8b0 native_007aa8b0 /* RaceFixes: LANFixes clamp */
 #define FN_0060e030 native_0060e030 /* RaceFixes: ShowCashbagMessage */
+#define FN_0063cd80 native_0063cd80 /* Gamepad: SetJoystickDefaults (modern Xbox/PS layout) */
+#define FN_006280c0 native_006280c0 /* Gamepad: GetBindingName (friendly Xbox/PS labels) */
 
 #endif

@@ -64,7 +64,7 @@ volatile_reads = []
 # (2026-09-17, docs/analysis.md).
 # Native replacements for the renderer's hottest x87 routines and the CRT's
 # float-to-integer cast, and the frame pacing around Present (native/).
-native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_config.c", "native/redux_fixes.c", "native/redux_unlimiter.c", "native/redux_race_fixes.c", "native/redux_extra_options.c", "native/redux_visuals.c", "native/redux_fe_shadows.c", "native/redux_xenon.c", "native/redux_textures.c", "native/redux_video.c"] }
+native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_config.c", "native/redux_fixes.c", "native/redux_unlimiter.c", "native/redux_race_fixes.c", "native/redux_extra_options.c", "native/redux_visuals.c", "native/redux_fe_shadows.c", "native/redux_xenon.c", "native/redux_textures.c", "native/redux_video.c", "native/redux_gamepad.c"] }
 # The engine's frame time, 1/60, is one pooled .rdata float with 17 readers.
 # The three that set the simulation rate read a slot in the section padding
 # instead, which the core.nfsmw mod fills (mods/core/nfsmw/nfsmw.c).
@@ -1160,7 +1160,18 @@ builtin = "none"
 rows = ["window", "performance_overlay", "controls"]
 
 [controls]
-pad = "mapped"
+pad = "native"
+
+[controls.native]
+dinput = true
+xinput = false
+attached_only = false
+centered_triggers = true
+# XInputNative / Xidi layout: lx->x, ly->y, rx->rx, ry->ry, l2->z (Z+), r2->rz (Rz+)
+axes = ["x", "y", "rx", "ry", "z", "rz"]
+# 0=A/Cross, 1=B/Circle, 2=X/Square, 3=Y/Triangle, 4=LB/L1, 5=RB/R1,
+# 6=Back/Select, 7=Start, 8=LS/L3, 9=RS/R3, 10=L2, 11=R2, 12=Guide/PS
+buttons = ["cross", "circle", "square", "triangle", "l1", "r1", "select", "start", "l3", "r3", "l2", "r2", "ps"]
 
 [controls.mapped]
 # Racing preset over the game's default PC keys. The 2005 executable reads

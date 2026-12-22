@@ -19,6 +19,9 @@ void native_006d1260(X86 *c);
 #define MAX_REASONABLE_CARS     1024u
 
 #define FN_LOAD_STREAM_TEX   0x00507dc0u /* cdecl (char *path, cb, param, flags) */
+#define FN_CREATE_RES_FILE   0x0065fd30u /* cdecl (path, 0, 0, 0, 0) */
+#define FN_RES_BEGIN_LOADING 0x006616f0u /* thiscall (cb, param), ret 8 */
+#define FN_SERVICE_RES_LOAD  0x006626b0u /* cdecl 0 args */
 #define FN_LOAD_STREAM_SOLID 0x00507700u /* cdecl (char *path, cb, param, flags) */
 #define STREAM_PACKS_RET     0x006649f2u /* return site right after vanilla packs */
 
@@ -38,11 +41,18 @@ static int is_vanilla_streaming_pack(const char *name) {
     return 0;
 }
 
-static void try_load_extra_tpk(X86 *c, const char *win_path, const char *label) {
+static void try_load_permanent_tpk(X86 *c, const char *win_path, const char *label) {
     if (!redux_host_file_exists(win_path))
         return;
-    redux_call_cdecl4(c, FN_LOAD_STREAM_TEX, STREAM_PACKS_RET, win_path);
-    fprintf(stderr, "[redux] %s: registered %s\n", label, win_path);
+    redux_write_guest_cstr(SLOT_STR_SCRATCH, win_path, 128u);
+    uint32_t cr_args[5] = {SLOT_STR_SCRATCH, 0u, 0u, 0u, 0u};
+    uint32_t res = redux_call_cdecl(c, FN_CREATE_RES_FILE, 5, cr_args);
+    if (res > 0x10000u && res < GUEST_SIZE) {
+        uint32_t bl_args[2] = {0u, 0u};
+        redux_call_thiscall(c, FN_RES_BEGIN_LOADING, res, 2, bl_args);
+        redux_call_cdecl(c, FN_SERVICE_RES_LOAD, 0, NULL);
+        fprintf(stderr, "[redux] %s: loaded permanent resource %s\n", label, win_path);
+    }
 }
 
 /* eModel::ReplaceLightMaterial(uint32 hash, void *mat) - thiscall, ret 0x8.
@@ -147,14 +157,14 @@ void native_00503380(X86 *c) {
                                                       : cfg->wsf_improve_gamepad;
         if (icons == 1) {
             if (redux_host_file_exists("scripts\\buttons-xbox.tpk"))
-                try_load_extra_tpk(c, "scripts\\buttons-xbox.tpk", "GamepadIcons");
+                try_load_permanent_tpk(c, "scripts\\buttons-xbox.tpk", "GamepadIcons");
             else
-                try_load_extra_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");
+                try_load_permanent_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");
         } else if (icons == 2) {
             if (redux_host_file_exists("scripts\\buttons-playstation.tpk"))
-                try_load_extra_tpk(c, "scripts\\buttons-playstation.tpk", "GamepadIcons");
+                try_load_permanent_tpk(c, "scripts\\buttons-playstation.tpk", "GamepadIcons");
             else
-                try_load_extra_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");
+                try_load_permanent_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");
         }
     }
     fn_00503380(c);
