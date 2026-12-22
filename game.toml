@@ -238,7 +238,6 @@ instruction_patches = [
     { at = 0x007a5b10, text = "FLD float ptr [0x00a1edc0]" },
     # NFSMWExtraOptions: ForceBlackEdition, AllowLongerProfileNames, WorldMap/SkipTrackAnywhere, UnlockBurgerKingChallenge.
     { at = 0x005994e6, text = "MOV AL,0x1" },
-    { at = 0x005a38aa, text = "NOP" },
     { at = 0x0052756f, text = "PUSH 0xf" },
     { at = 0x0052758d, text = "PUSH 0xf" },
     { at = 0x00563a78, text = "CMP EAX,0x10" },
@@ -293,7 +292,6 @@ instruction_patches = [
     { at = 0x0057c934, text = "NOP" },
     { at = 0x005acbfa, text = "NOP" },
     { at = 0x00595ddd, text = "JMP 0x00595df3" },
-    { at = 0x00666eb3, text = "JMP 0x00666ebc" },
     # NFSMWRaceFixes: Tollbooth AI opponents + Challenge Series custom pursuit HUD.
     { at = 0x0061dc9d, text = "NOP" },
     { at = 0x0058c7b4, text = "NOP" },

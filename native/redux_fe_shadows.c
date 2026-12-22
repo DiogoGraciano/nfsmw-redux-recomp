@@ -28,6 +28,12 @@ void native_006c68b0(X86 *c);
 #define SHADER_WORLD_LOW_PTR    0x0093de98u
 #define SHADOW_MAP_RENDER_RET   0x006e518bu
 
+#define DRAW_QUEUE_COUNT_ADDR   0x00982cdcu
+#define DRAW_NODE_BASE_ADDR     0x0093e878u
+#define DRAW_NODE_STRIDE        0x44u
+#define DRAW_SORT_PAIRS_PTR     0x009877b4u
+#define DRAW_QUEUE_MAX_NODES    0x1000u
+
 #define SHMAT_CACHE_MAT         0x00988554u
 #define SHMAT_CACHE_SHADER      0x00988550u
 #define SHMAT_CACHE_VIEW        0x008fae9cu
@@ -127,13 +133,16 @@ void native_0050d320(X86 *c) {
 
 /* Hook #4: DrawNode submit (0x006e0ab0, cdecl) — temporarily clear tex->sort_bias
  * (+0x51) in FE so sorted garage floor/wall surfaces enter the shadow-receiver
- * LOD/technique setup block (0x006e0bed..0x006e0dc2). */
+ * LOD/technique setup block (0x006e0bed..0x006e0dc2), then restore both the
+ * texture byte and the vanilla transparent sort_key (bit 31 set) in DrawNode
+ * (+0x38) and the sort-pair array so draw order stays intact. */
 void native_006e0ab0(X86 *c) {
     const ReduxConfig *cfg = redux_config_get();
     uint32_t tex_arr = rd32(c->r[R_ESP] + 0x14u);
     uint32_t tex0 = 0u;
     uint8_t saved_bias = 0u;
     int patched = 0;
+    uint32_t prev_count = rd32(DRAW_QUEUE_COUNT_ADDR);
 
     if (fe_shadows_master_on(cfg) && rd8(GAME_FLOW_STATE) == 3u &&
         (int8_t)rd8(GFX_SHADOW_DETAIL) > 0 && tex_arr > 0x10000u && tex_arr + 4u < GUEST_SIZE) {
@@ -149,8 +158,16 @@ void native_006e0ab0(X86 *c) {
 
     fn_006e0ab0(c);
 
-    if (patched)
+    if (patched) {
         wr8(tex0 + 0x51u, saved_bias);
+        if (prev_count < DRAW_QUEUE_MAX_NODES && rd32(DRAW_QUEUE_COUNT_ADDR) == prev_count + 1u) {
+            uint32_t sort_key = ((uint32_t)(int32_t)(int8_t)saved_bias) | 0x80000000u;
+            wr32(DRAW_NODE_BASE_ADDR + prev_count * DRAW_NODE_STRIDE + 0x38u, sort_key);
+            uint32_t pairs = rd32(DRAW_SORT_PAIRS_PTR);
+            if (pairs > 0x10000u && pairs + (prev_count + 1u) * 8u < GUEST_SIZE)
+                wr32(pairs + prev_count * 8u + 4u, sort_key);
+        }
+    }
 }
 
 /* Hook #5 & #8: Shadow pass setup (0x006e54e0) — override slope-scaled depth

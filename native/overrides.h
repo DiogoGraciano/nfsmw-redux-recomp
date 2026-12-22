@@ -108,6 +108,8 @@
 #define FN_006b3d20 native_006b3d20 /* ExtraOptions: NoRevLimiter (EngineDrag) */
 #define FN_0056d7c0 native_0056d7c0 /* ExtraOptions: StartingCash + AwardedCash */
 #define FN_00418f30 native_00418f30 /* ExtraOptions: ZeroBountyFix + HelicopterBountyFix */
+#define FN_005dca70 native_005dca70 /* ExtraOptions: DDayFix */
+#define FN_005ac950 native_005ac950 /* CareerProfile::Load: recover inactive bin milestones */
 #define FN_0058fea0 native_0058fea0 /* RaceFixes: DefaultQuickRaceOptions */
 #define FN_007aa900 native_007aa900 /* RaceFixes: QuickRaceModeSelectHook */
 #define FN_0056e090 native_0056e090 /* RaceFixes: extra mode icon hashes (incl 9/10) */

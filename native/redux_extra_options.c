@@ -30,14 +30,20 @@
 #define EO_ADDR_FREEZE_CAMERA     0x00911020u /* uint8 */
 #define EO_ADDR_FREEZE_CAR        0x00911038u /* uint8 */
 #define EO_ADDR_AUTO_DRIVE        0x00911058u /* uint8 */
-#define EO_ADDR_GAME_FLOW_STATE   0x00925e90u /* uint32 (6 = in race) */
-#define EO_ADDR_SKIP_MOVIES       0x009260a4u /* uint8 */
+#define EO_ADDR_SHOW_PURSUIT_COPS 0x008f3aacu /* uint8: ShowPursuitCops */
+#define EO_ADDR_SHOW_NONP_COPS    0x0091cf00u /* uint8: ShowNonPursuitCops */
+#define EO_ADDR_SKIP_NISS         0x009260a4u /* uint8: SkipNISs */
 #define EO_ADDR_UNLOCK_ALL        0x00926124u /* uint8 */
-#define EO_ADDR_SHOW_PURSUIT_COPS 0x00926125u /* uint8 */
-#define EO_ADDR_SHOW_NONP_COPS    0x00926126u /* uint8 */
-#define EO_ADDR_SKIP_NISS         0x00926140u /* uint8 */
-#define EO_ADDR_ALWAYS_RAIN       0x00926144u /* uint8 */
+#define EO_ADDR_SKIP_MOVIES       0x00926144u /* uint8: SkipMovies */
+#define EO_ADDR_ALWAYS_RAIN       0x009b0a30u /* uint8: AlwaysRain */
+#define EO_ADDR_GAME_FLOW_STATE   0x00925e90u /* uint32 (6 = in race) */
 #define EO_ADDR_UNFOCUSED         0x00982c50u /* uint8 (0 = focused) */
+#define DDAY_CHECK_RET_1          0x0057f5aeu
+#define DDAY_CHECK_RET_2          0x00531fb7u
+#define USER_PROFILE_MGR          0x0091cf90u
+#define GMANAGER_PTR              0x0091e00cu
+#define FN_ACTIVATE_MILESTONES_BIN 0x005e46f0u /* thiscall (uint32_t bin), ret 4 */
+#define FN_ACTIVATE_SPEEDTRAPS_BIN 0x005e9d60u /* thiscall (uint32_t bin), ret 4 */
 #define EO_ADDR_VEHICLE_COUNT     0x0092cd24u /* int32 active vehicle count */
 #define EO_ADDR_RENDERABLE_ARR    0x0092cd28u /* array of PVehicle light interfaces (pv + 0xac) */
 #define EO_ADDR_LOCAL_PLAYER      0x0092d888u /* IPlayer* */
@@ -57,6 +63,8 @@ void native_006a05e0(X86 *c);
 void native_006b3d20(X86 *c);
 void native_0056d7c0(X86 *c);
 void native_00418f30(X86 *c);
+void native_005dca70(X86 *c);
+void native_005ac950(X86 *c);
 
 static int s_last_unlock_key = 0;
 static int s_last_freeze_cam_key = 0;
@@ -327,6 +335,65 @@ void native_00418f30(X86 *c) {
 
     c->eip = ret;
     c->r[R_ESP] = esp + 8u;
+}
+
+/* DDayFix (NFSMWExtraOptions 0x100049e0 / 0x10004a20): treat D-Day race 16.2.1
+ * as beaten when current_bin < 16 so existing post-DDay saves aren't sent back
+ * into prologue events. */
+void native_005dca70(X86 *c) {
+    uint32_t ret = rd32(c->r[R_ESP]);
+    fn_005dca70(c);
+    if ((ret == DDAY_CHECK_RET_1 || ret == DDAY_CHECK_RET_2) &&
+        (c->r[R_EAX] & 0xffu) == 0u && redux_config_get()->eo_dday_fix) {
+        uint32_t mgr = rd32(USER_PROFILE_MGR);
+        if (mgr > 0x10000u && mgr + 0x14u < GUEST_SIZE) {
+            uint32_t prof = rd32(mgr + 0x10u);
+            if (prof > 0x10000u && prof + 0xb4u < GUEST_SIZE &&
+                rd8(prof + 0xb0u) < 0x10u) {
+                c->r[R_EAX] = (c->r[R_EAX] & ~0xffu) | 1u;
+            }
+        }
+    }
+}
+
+/* CareerProfile::Load (0x005ac950, thiscall, ret 8, this = career + 0xa8):
+ * recover saves whose current_bin is 1..15 but all milestones for that bin are
+ * stuck at state 1 (never activated by EAdvanceBlacklistBin while 0x00926125 /
+ * 0x00926126 were miswritten as ShowPursuitCops/ShowNonPursuitCops). */
+void native_005ac950(X86 *c) {
+    uint32_t self = c->r[R_ECX];
+    fn_005ac950(c);
+    if (self <= 0x10000u || self + 0x10u >= GUEST_SIZE)
+        return;
+    uint8_t cur_bin = rd8(self + 8u);
+    if (cur_bin < 1u || cur_bin > 15u)
+        return;
+    uint32_t gm = rd32(GMANAGER_PTR);
+    if (gm <= 0x10000u || gm + 0xb4u >= GUEST_SIZE)
+        return;
+    uint32_t m_cnt = rd32(gm + 0xa4u);
+    uint32_t m_arr = rd32(gm + 0xa8u);
+    if (m_cnt == 0u || m_cnt > 256u || m_arr <= 0x10000u ||
+        m_arr + m_cnt * 0x14u >= GUEST_SIZE)
+        return;
+    unsigned total_for_bin = 0u, active_or_done = 0u;
+    for (uint32_t i = 0; i < m_cnt; ++i) {
+        uint32_t elem = m_arr + i * 0x14u;
+        if (rd16(elem + 0x0au) == (uint16_t)cur_bin) {
+            ++total_for_bin;
+            if (rd8(elem + 0x08u) >= 2u)
+                ++active_or_done;
+        }
+    }
+    if (total_for_bin > 0u && active_or_done == 0u) {
+        uint32_t arg[1] = {(uint32_t)cur_bin};
+        redux_call_thiscall(c, FN_ACTIVATE_MILESTONES_BIN, gm, 1, arg);
+        redux_call_thiscall(c, FN_ACTIVATE_SPEEDTRAPS_BIN, gm, 1, arg);
+        fprintf(stderr,
+                "[redux] CareerLoad: recovered %u inactive milestones and speedtraps for "
+                "blacklist bin %u\n",
+                total_for_bin, (unsigned)cur_bin);
+    }
 }
 
 void redux_extra_options_apply_startup(void) {

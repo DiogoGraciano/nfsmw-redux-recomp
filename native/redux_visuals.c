@@ -42,6 +42,7 @@ void native_006d4620(X86 *c);
 #define REFL_MIRROR_H          0x008f900cu
 #define REFL_VEH_RES_GLOBAL    0x008f8ff4u
 #define SKY_DOME_SCALE_ADDR    0x008f935cu /* sole reader: FUN_006db310 @ 0x006db5be */
+#define GFX_ALPHA_BFC_FLAG     0x008fae44u /* NFSMWHDReflections DisableBackFaceCulling */
 #define GFX_CULL_MODE_ADDR     0x008fae6cu
 #define FE_CAR_REFL_FLUSH_RET  0x006def42u
 #define VIEW_PROJ_MAIN_RET     0x006e73bdu
@@ -1172,6 +1173,7 @@ void redux_visuals_apply_startup(void) {
 
     redux_wr_f32(SLOT_VEH_REFL_BRIGHT_HALF, cfg->refl_vehicle_brightness * 0.5f);
     redux_wr_f32(SLOT_VEH_REFL_BRIGHT_FULL, cfg->refl_vehicle_brightness);
+    wr8(GFX_ALPHA_BFC_FLAG, cfg->refl_disable_bfc ? 0u : 1u);
     int fe_on = redux_flag_enabled(REDUX_FLAG_FE_SHADOWS,
                                    cfg->fe_render_world_shadows || cfg->fe_render_car_shadows);
 
