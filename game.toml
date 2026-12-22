@@ -64,7 +64,7 @@ volatile_reads = []
 # (2026-09-17, docs/analysis.md).
 # Native replacements for the renderer's hottest x87 routines and the CRT's
 # float-to-integer cast, and the frame pacing around Present (native/).
-native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_config.c", "native/redux_fixes.c", "native/redux_unlimiter.c", "native/redux_race_fixes.c", "native/redux_extra_options.c", "native/redux_visuals.c", "native/redux_textures.c", "native/redux_video.c"] }
+native = { header = "native/overrides.h", sources = ["native/culling.c", "native/ftol.c", "native/pacing.c", "native/redux_config.c", "native/redux_fixes.c", "native/redux_unlimiter.c", "native/redux_race_fixes.c", "native/redux_extra_options.c", "native/redux_visuals.c", "native/redux_fe_shadows.c", "native/redux_xenon.c", "native/redux_textures.c", "native/redux_video.c"] }
 # The engine's frame time, 1/60, is one pooled .rdata float with 17 readers.
 # The three that set the simulation rate read a slot in the section padding
 # instead, which the core.nfsmw mod fills (mods/core/nfsmw/nfsmw.c).
@@ -197,6 +197,11 @@ instruction_patches = [
     { at = 0x006bfebc, text = "PUSH 0x6002" },
     { at = 0x006bfef7, text = "NOP" },
     { at = 0x006bff1f, text = "PUSH 0x600" },
+    { at = 0x004fae9a, text = "JMP 0x004faea2" },
+    { at = 0x004faeb0, text = "JMP 0x004faeb5" },
+    { at = 0x007293d9, text = "TEST AH,0x6" },
+    { at = 0x006c77cc, text = "FLD float ptr [0x00a1ee94]" },
+    { at = 0x006c77d4, text = "FLD float ptr [0x00a1ee98]" },
     { at = 0x006db5ab, text = "NOP" },
     { at = 0x006de508, text = "NOP" },
     # NFSMWHDReflections RestoreShaders = 1: keep full world/reflect shaders in non-main views.
@@ -208,6 +213,9 @@ instruction_patches = [
     { at = 0x006de379, text = "MOV dword ptr [0x00982ba8],0x0" },
     { at = 0x006e5173, text = "PUSH 0x0" },
     { at = 0x006e54e1, text = "FLD float ptr [0x00a1ee90]" },
+    # NFSMWFEShadows: #2 FE car shading state override, #8 FE shadow world shader override.
+    { at = 0x0074e367, text = "CMP dword ptr [0x00a1eee0],0x3" },
+    { at = 0x006dabb5, text = "MOV EDI,dword ptr [0x00a1eee4]" },
     # NFSMW_XenonEffects: expanded effect/particle pool allocations (0x400 -> 0x408).
     { at = 0x0075e6fb, text = "PUSH 0x408" },
     { at = 0x0075e765, text = "PUSH 0x408" },
@@ -228,25 +236,86 @@ instruction_patches = [
     { at = 0x00435084, text = "MOV dword ptr [ESP + 0xc],dword ptr [0x00a1edc0]" },
     { at = 0x007a5b01, text = "FCOM float ptr [0x00a1edc0]" },
     { at = 0x007a5b10, text = "FLD float ptr [0x00a1edc0]" },
-    # NFSMWExtraOptions: ForceBlackEdition, AllowLongerProfileNames, WorldMap/SkipTrackAnywhere.
+    # NFSMWExtraOptions: ForceBlackEdition, AllowLongerProfileNames, WorldMap/SkipTrackAnywhere, UnlockBurgerKingChallenge.
     { at = 0x005994e6, text = "MOV AL,0x1" },
     { at = 0x005a38aa, text = "NOP" },
     { at = 0x0052756f, text = "PUSH 0xf" },
+    { at = 0x0052758d, text = "PUSH 0xf" },
     { at = 0x00563a78, text = "CMP EAX,0x10" },
     { at = 0x0075d2b4, text = "CMP EDX,0x10" },
-    { at = 0x0057bf01, text = "JMP 0x0057bf17" },
-    { at = 0x0057bf19, text = "JMP 0x0057bf2f" },
-    { at = 0x0057bf5f, text = "JMP 0x0057bf72" },
-    { at = 0x0057bf7c, text = "JMP 0x0057bf8f" },
     { at = 0x00576a8d, text = "JMP 0x00576ab5" },
-    # NFSMWExtraOptions: ShowPercentOn1LapRaces, ShowSpecialVinyls, UnfreezeKO, NoRevLimiter, fixes.
+    # NFSMWExtraOptions: HeatLevelOverride remaining 6 sites (UI limits + pursuit clamp).
+    { at = 0x007bb501, text = "PUSH dword ptr [0x00a1edc0]" },
+    { at = 0x007b1386, text = "PUSH dword ptr [0x00a1edc0]" },
+    { at = 0x007b0c88, text = "PUSH dword ptr [0x00a1edc0]" },
+    { at = 0x007b4d7b, text = "PUSH dword ptr [0x00a1edc0]" },
+    { at = 0x00443dc3, text = "MOV EDX,dword ptr [0x00a1edc0]" },
+    { at = 0x00443dc9, text = "MOV EAX,dword ptr [0x00a1edc8]" },
+    # NFSMWExtraOptions: EnableMaxPerformanceOnShop, BetterHandlingWithFlatTires=2, BetterRandomRaces.
+    { at = 0x007bbc4f, text = "JMP 0x007bbc6e" },
+    { at = 0x007b11ab, text = "JMP 0x007b11c2" },
+    { at = 0x006a9ecc, text = "MOV dword ptr [EAX + 0xcc],0x3c23d70a" },
+    { at = 0x006a9ed8, text = "MOV dword ptr [EAX + 0xc8],0x3f133333" },
+    { at = 0x006a9eea, text = "FMUL float ptr [0x00a1ee9c]" },
+    { at = 0x007ba24f, text = "JMP 0x007ba258" },
+    { at = 0x007ba2ee, text = "JMP 0x007ba354" },
+    # NFSMWExtraOptions: LapControllers (0..127, RandomRace=127), UnfreezeKO, OpponentControllers (0..6, RandomRace=6).
+    { at = 0x007ac3ea, text = "CMP EBX,0x0" },
+    { at = 0x007ac3ef, text = "MOV EBX,0x7f" },
+    { at = 0x007ac3ff, text = "CMP EBX,0x7f" },
+    { at = 0x007ac404, text = "MOV EBX,0x0" },
+    { at = 0x00556bb3, text = "CMP EAX,0x7f" },
+    { at = 0x00556bbe, text = "MOV dword ptr [ESI + 0x114],0x0" },
+    { at = 0x00556bcd, text = "CMP EAX,0x0" },
+    { at = 0x00556bd8, text = "MOV dword ptr [ESI + 0x114],0x7f" },
+    { at = 0x0056dce8, text = "PUSH 0x7f" },
+    { at = 0x007acf83, text = "NOP" },
+    { at = 0x007ac04b, text = "NOP" },
+    { at = 0x007abff7, text = "CMP EBX,0x0" },
+    { at = 0x007abffc, text = "MOV EBX,0x7" },
+    { at = 0x007ac00d, text = "MOV EAX,0x7" },
+    { at = 0x007ac019, text = "MOV EBX,0x0" },
+    { at = 0x0056dcc0, text = "PUSH 0x6" },
+    # NFSMWExtraOptions: ShowPercentOn1LapRaces, BustedNISFix, ImmobileCollisionsFix (NoRevLimiter is native vtable fn).
+    { at = 0x0057aa3c, text = "CMP dword ptr [ESI + 0x3c],0x1" },
+    { at = 0x0057aa3f, text = "JE 0x0057aa73" },
+    { at = 0x0057aa41, text = "CMP EAX,0x3" },
+    { at = 0x0057aa44, text = "JLE 0x0057aa46" },
+    { at = 0x0044d8ae, text = "JMP 0x0044d968" },
+    { at = 0x0044d8c9, text = "JMP 0x0044d968" },
+    { at = 0x0044d8da, text = "JMP 0x0044d968" },
+    { at = 0x0044d8f3, text = "JMP 0x0044d968" },
+    { at = 0x0044d904, text = "JMP 0x0044d968" },
+    { at = 0x0044d915, text = "JMP 0x0044d968" },
+    { at = 0x0069828e, text = "MOV AL,0x0" },
+    { at = 0x006982c5, text = "MOV CL,0x0" },
     { at = 0x005170cf, text = "NOP" },
     { at = 0x0057c934, text = "NOP" },
-    { at = 0x005fd1b9, text = "NOP" },
-    { at = 0x006982c5, text = "MOV CL,0x0" },
+    { at = 0x005acbfa, text = "NOP" },
     { at = 0x00595ddd, text = "JMP 0x00595df3" },
     { at = 0x00666eb3, text = "JMP 0x00666ebc" },
-    # NFSMWUnlimiter: MyCarsBackroom.
+    # NFSMWRaceFixes: Tollbooth AI opponents + Challenge Series custom pursuit HUD.
+    { at = 0x0061dc9d, text = "NOP" },
+    { at = 0x0058c7b4, text = "NOP" },
+    # NFSMWUnlimiter: SecondaryLogoFix, ChallengeSeriesOpponentNameFix, MyCarsBackroom, ExtraCustomization, BonusCars, RacerNameCount.
+    { at = 0x00591273, text = "NOP" },
+    { at = 0x00601fd9, text = "NOP" },
+    { at = 0x00601fe0, text = "NOP" },
+    { at = 0x007bff28, text = "NOP" },
+    { at = 0x007b92c8, text = "NOP" },
+    { at = 0x007bff49, text = "NOP" },
+    { at = 0x007bcf13, text = "CMP EAX,0x608" },
+    { at = 0x007bad34, text = "JA 0x007baf58" },
+    { at = 0x007baee0, text = "JA 0x007baf58" },
+    { at = 0x007bc703, text = "CMP EAX,dword ptr [0x00a1eee8]" },
+    { at = 0x007a587c, text = "CMP EAX,dword ptr [0x00a1eee8]" },
+    { at = 0x007afeac, text = "CMP EAX,dword ptr [0x00a1eee8]" },
+    { at = 0x007b6097, text = "CMP EAX,dword ptr [0x00a1eee8]" },
+    { at = 0x007bad72, text = "CMP ESI,dword ptr [0x00a1eee8]" },
+    { at = 0x007baf95, text = "CMP EAX,dword ptr [0x00a1eee8]" },
+    { at = 0x007bf7e5, text = "JMP 0x007bf7f3" },
+    { at = 0x005dc830, text = "PUSH dword ptr [0x00a1eeec]" },
+    # NFSMWUnlimiter: ExtraCustomization Castrol checks (formerly miscommented as MyCarsBackroom).
     { at = 0x007b123d, text = "NOP" },
     { at = 0x007b92dc, text = "NOP" },
     { at = 0x007bc28c, text = "NOP" },
@@ -315,6 +384,13 @@ data_seeds = [
     { addr = 0x00a1edc8, float = 1.0 },         # SLOT_MIN_HEAT
     { addr = 0x00a1edcc, value = 3 },           # SLOT_EO_FLAGS (bit0=heat_override, bit1=rumble)
     { addr = 0x00a1ee90, float = 4.0 },         # SLOT_SHADOW_DEPTH_BIAS (scaled by native_006bd7c0)
+    { addr = 0x00a1ee94, float = 0.4 },         # SLOT_VEH_REFL_BRIGHT_HALF (0.5 * 0.8)
+    { addr = 0x00a1ee98, float = 0.8 },         # SLOT_VEH_REFL_BRIGHT_FULL (0.8)
+    { addr = 0x00a1ee9c, float = 0.4 },         # SLOT_FLAT_TIRE_MULT (Mix=0.4)
+    { addr = 0x00a1eee0, value = 0 },           # SLOT_FE_CAR_SHADING
+    { addr = 0x00a1eee4, value = 0 },           # SLOT_FE_SHADOW_WORLD_SHADER
+    { addr = 0x00a1eee8, value = 0x720 },       # SLOT_MAX_RIM_CAT (0x702 + 30)
+    { addr = 0x00a1eeec, value = 0x96 },        # SLOT_RACER_NAME_COUNT (150)
 ]
 entry_points = [
     # NISActivity::OnTask (hooked by core.nfsmw; Ghidra 12.2 left it as a block).

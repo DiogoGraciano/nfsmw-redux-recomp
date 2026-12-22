@@ -128,6 +128,8 @@ void native_00503380(X86 *c) {
         redux_race_fixes_apply_startup();
         redux_extra_options_apply_startup();
         redux_visuals_apply_startup();
+        redux_fe_shadows_apply_startup();
+        redux_xenon_apply_startup();
         if (redux_flag_enabled(REDUX_FLAG_HD_TEXTURES, 1))
             redux_textures_init();
 
@@ -138,7 +140,7 @@ void native_00503380(X86 *c) {
         }
 
         if (redux_flag_enabled(REDUX_FLAG_XENON_EFFECTS, cfg->xenon_contrails))
-            try_load_extra_tpk(c, "GLOBAL\\XenonEffects.tpk", "XenonEffects");
+            redux_xenon_init_pack(c);
 
         uint32_t flags = rd32(SLOT_REDUX_FLAGS);
         int icons = (flags & REDUX_FLAG_MOD_OVERRIDE) ? (int)rd32(SLOT_GAMEPAD_ICONS)

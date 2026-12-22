@@ -993,6 +993,7 @@ void native_006d6cf0(X86 *c) {
 
     redux_extra_options_tick(c);
     redux_visuals_frame_tick(c);
+    redux_fe_shadows_tick();
 
     uint32_t dev = rd32(REDUX_D3D_DEVICE_PTR);
     if (redux_flag_enabled(REDUX_FLAG_HD_TEXTURES, 1)) {

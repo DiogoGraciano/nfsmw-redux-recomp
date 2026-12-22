@@ -34,9 +34,18 @@
 #define SLOT_MIN_HEAT        0x00a1edc8u /* f32: HeatLevelOverride min (1.0..10.0) */
 #define SLOT_EO_FLAGS        0x00a1edccu /* u32: EO runtime flags synced with core.nfsmw */
 /* 0x00a1edd0..0x00a1edff is reserved for SLOT_MANUF_STR in redux_unlimiter.c */
-#define SLOT_STR_SCRATCH       0x00a1ee00u /* 128-byte guest string scratch */
-#define SLOT_VEC_SCRATCH       0x00a1ee80u /* 16-byte guest D3DXVECTOR4 scratch */
-#define SLOT_SHADOW_DEPTH_BIAS 0x00a1ee90u /* f32: WSF scaled D3DRS_DEPTHBIAS numerator */
+#define SLOT_STR_SCRATCH            0x00a1ee00u /* 128-byte guest string scratch */
+#define SLOT_VEC_SCRATCH            0x00a1ee80u /* 16-byte guest D3DXVECTOR4 scratch */
+#define SLOT_SHADOW_DEPTH_BIAS      0x00a1ee90u /* f32: WSF scaled D3DRS_DEPTHBIAS numerator */
+#define SLOT_VEH_REFL_BRIGHT_HALF   0x00a1ee94u /* f32: 0.5 * VehicleReflectionBrightness */
+#define SLOT_VEH_REFL_BRIGHT_FULL   0x00a1ee98u /* f32: 1.0 * VehicleReflectionBrightness */
+#define SLOT_FLAT_TIRE_MULT         0x00a1ee9cu /* f32: BetterHandlingWithFlatTires mult */
+#define SLOT_MAT_SCRATCH            0x00a1eea0u /* 64-byte matrix scratch (0x00a1eea0..0x00a1eedf) */
+#define SLOT_FE_CAR_SHADING         0x00a1eee0u /* u32: FEShadows #2 GameFlowState override */
+#define SLOT_FE_SHADOW_WORLD_SHADER 0x00a1eee4u /* u32: FEShadows #8 WorldShader ptr */
+#define SLOT_MAX_RIM_CAT            0x00a1eee8u /* u32: 0x702 + rim_brand_count (default 0x720) */
+#define SLOT_RACER_NAME_COUNT       0x00a1eeecu /* u32: dynamic RACERNAME_%03d count (default 0x96) */
+#define SLOT_TMP_STR_NUMBERS        0x00a1eef0u /* 16-byte "Numbers.fng\0" scratch */
 
 #define REDUX_EO_FLAG_HEAT_OVERRIDE (1u << 0)
 #define REDUX_EO_FLAG_RUMBLE        (1u << 1)
@@ -79,13 +88,19 @@ extern uint32_t d3d9_create_host_texture_2d(uint32_t dev_guest_ptr, uint32_t wid
 extern void d3d9_release_host_texture(uint32_t tex_guest_ptr);
 
 /* ---- UnlimiterData sub-tables -------------------------------------------- */
-#define REDUX_MAX_MANUF      128
-#define REDUX_MAX_COP_STR    64
-#define REDUX_MAX_BONUS_CARS 64
-#define REDUX_MAX_FNG_FIXES  32
-#define REDUX_MAX_RIM_BRANDS 64
-#define REDUX_MAX_CAR_INIS   192
-#define REDUX_RF_MODE_COUNT  9
+#define REDUX_MAX_MANUF       256
+#define REDUX_MAX_COP_STR     64
+#define REDUX_MAX_BONUS_CARS  64
+#define REDUX_MAX_FNG_FIXES   32
+#define REDUX_MAX_RIM_BRANDS  64
+#define REDUX_MAX_CAR_INIS    192
+#define REDUX_MAX_ELASTICITY  32
+#define REDUX_RF_MODE_COUNT   9
+
+typedef struct {
+    uint32_t hash;
+    float value;
+} ReduxXenonElasticity;
 
 typedef struct {
     int show_in_menu;
@@ -100,6 +115,7 @@ typedef struct {
     int valid;
     int force_lod_a;
     int engine_type;
+    /* [Parts] */
     int body_kits;
     int spoilers;
     int rims;
@@ -112,8 +128,51 @@ typedef struct {
     int taillights;
     int mirrors;
     int attachments;
+    /* [Visual] */
+    int paint;
+    int vinyls;
+    int rim_paint;
+    int window_tint;
+    int decals;
+    int decals_windshield;
+    int decals_rear_window;
+    int decals_left_door;
+    int decals_right_door;
+    int decals_left_quarter;
+    int decals_right_quarter;
+    int numbers;
+    int custom_gauges;
+    int driver;
+    int license_plate;
+    int tires;
+    /* [RandomParts] */
     int random_force_level;
     int custom_random_parts;
+    int rp_body_kits;
+    int rp_spoilers;
+    int rp_rims;
+    int rp_hoods;
+    int rp_roof_scoops;
+    int rp_interior;
+    int rp_roof;
+    int rp_brakes;
+    int rp_headlights;
+    int rp_taillights;
+    int rp_mirrors;
+    int rp_att[10];
+    int rp_paint;
+    int rp_vinyls;
+    int rp_rim_paint;
+    int rp_window_tint;
+    int rp_decals_ws[8];
+    int rp_decals_rw[8];
+    int rp_decals_ld[8];
+    int rp_decals_rd[8];
+    int rp_decals_lq[8];
+    int rp_decals_rq[8];
+    int rp_driver;
+    int rp_license_plate;
+    int rp_tires;
 } ReduxCarIni;
 
 typedef struct {
@@ -128,18 +187,21 @@ typedef struct {
 } ReduxCopStrEntry;
 
 typedef struct {
+    int bonus_id;
     char preset[48];
     uint32_t car_record_id;
     uint32_t category;
     int ce_only;
     int unlock_type;
     int blacklist;
+    char unlock_string[64];
 } ReduxBonusCarEntry;
 
 typedef struct {
     char fng_name[48];
     char prefix[32];
     int count;
+    char children[16][32];
 } ReduxFngFixEntry;
 
 typedef struct {
@@ -186,6 +248,7 @@ typedef struct {
     int unl_fng_fix;
     int unl_expand_memory_pools;
     int unl_force_stock_parts_ai;
+    int unl_disable_tex_replacement;
 
     /* NFSMWGraphicsSettings.ini */
     int gfx_override_settings;
@@ -242,12 +305,15 @@ typedef struct {
     int fe_restore_shadows;
 
     /* NFSMW_XenonEffects.ini */
+    char xenon_texture_pack[128];
     int xenon_use_d3d_tex;
     int xenon_contrails;
     int xenon_nis_contrails;
     int xenon_pass_shadow_map;
     int xenon_use_cg_style;
     float xenon_contrail_speed;
+    int xenon_limit_contrail_rate;
+    int xenon_limit_spark_rate;
     float xenon_contrail_target_fps;
     float xenon_spark_target_fps;
     float xenon_contrail_min_intensity;
@@ -255,6 +321,8 @@ typedef struct {
     float xenon_spark_intensity;
     int xenon_max_particles;
     int xenon_effect_list_size;
+    int xenon_elasticity_count;
+    ReduxXenonElasticity xenon_elasticity[REDUX_MAX_ELASTICITY];
 
     /* NFSMWExtraOptionsSettings.ini */
     int eo_vk_heat_hack;
@@ -309,12 +377,32 @@ typedef struct {
     int eo_unfreeze_ko;
     int eo_busted_nis_fix;
     int eo_immobile_collisions_fix;
+    int eo_enable_max_perf_shop;
+    int eo_better_flat_tires;
+    int eo_better_random_races;
+    int eo_starting_cash;
+    int eo_awarded_cash;
+    int eo_lap_min;
+    int eo_lap_max;
+    int eo_lap_random;
+    int eo_opp_min;
+    int eo_opp_max;
+    int eo_opp_random;
+    int eo_traffic_low;
+    int eo_traffic_med;
+    int eo_traffic_high;
+    int eo_helicopter_bounty_fix;
+    int eo_zero_bounty_fix;
+    int eo_car_skin_fix;
+    int eo_dday_fix;
+    int eo_show_lang_select;
 
     /* NFSMWRaceFixesSettings.ini */
     int rf_mode_select_hook;
     int rf_track_options_hook;
     int rf_challenge_series_fixes;
     int rf_lan_fixes;
+    int rf_show_cashbag_message;
     int rf_min_pursuit_cond;
     int rf_max_pursuit_cond;
     ReduxRaceModeCfg rf_modes[REDUX_RF_MODE_COUNT];
@@ -350,6 +438,7 @@ const ReduxCarIni *redux_get_car_ini(const char *car_name);
 /* Pure C11 string/memory/hash helpers */
 int redux_ieq(const char *a, const char *b);
 uint32_t redux_bstring_hash(const char *s);
+uint32_t redux_attrib_hash32(const char *s);
 void redux_write_guest_cstr(uint32_t addr, const char *s, size_t max_len);
 void redux_read_guest_cstr(uint32_t addr, char *out, size_t max_len);
 float redux_rd_f32(uint32_t addr);
@@ -360,6 +449,11 @@ uint32_t redux_f32_bits(float v);
 void redux_save_cpu(const X86 *c, ReduxCpuState *s);
 void redux_restore_cpu(X86 *c, const ReduxCpuState *s);
 void redux_call_cdecl4(X86 *c, uint32_t fn_addr, uint32_t ret_site, const char *path);
+uint32_t redux_call_cdecl(X86 *c, uint32_t fn_addr, int argc, const uint32_t *args);
+uint32_t redux_call_thiscall(X86 *c, uint32_t fn_addr, uint32_t this_ptr, int argc,
+                             const uint32_t *args);
+uint32_t redux_vcall(X86 *c, uint32_t obj, uint32_t vt_off, int argc, const uint32_t *args);
+uint32_t redux_com_call(X86 *c, uint32_t obj, uint32_t vt_off, int argc, const uint32_t *args);
 
 uint32_t redux_fx_get_param(X86 *c, uint32_t fx, uint32_t vt_off, const char *name);
 void redux_fx_set_int(X86 *c, uint32_t fx, uint32_t handle, uint32_t val);
@@ -374,6 +468,10 @@ void redux_extra_options_apply_startup(void);
 void redux_extra_options_tick(X86 *c);
 void redux_visuals_apply_startup(void);
 void redux_visuals_frame_tick(X86 *c);
+void redux_fe_shadows_apply_startup(void);
+void redux_fe_shadows_tick(void);
+void redux_xenon_init_pack(X86 *c);
+void redux_xenon_apply_startup(void);
 void redux_textures_init(void);
 
 #endif

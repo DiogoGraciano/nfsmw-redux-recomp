@@ -43,8 +43,20 @@
 #define EO_ADDR_LOCAL_PLAYER      0x0092d888u /* IPlayer* */
 #define EO_LIGHT_MASK_OFF         0x9cu       /* 0x7 = headlights, 0x7000 = cop lights */
 #define FN_TOGGLE_COPS            0x00604f40u /* cdecl (int on) */
+#define FN_SET_HEAT_LEVEL         0x00612660u /* cdecl (float heat) */
+#define FN_FENG_FIND_OBJECT       0x00524850u /* cdecl (pkg, hash) */
+#define FN_FENG_SET_CENTER        0x00525050u /* cdecl (obj, float x, float y) */
+#define FN_ATTR_GET_PTR           0x00454810u /* thiscall (hash, idx), ret 8 */
+#define FN_DEFAULT_DATA_AREA      0x006269b0u /* cdecl (size) */
+#define FN_ATTRIB_HASH32          0x005cc240u /* cdecl (str) */
+#define FN_GET_INTERFACE          0x005d59f0u /* thiscall (id), ret 4 */
 
 void native_006703b0(X86 *c);
+void native_007b1070(X86 *c);
+void native_006a05e0(X86 *c);
+void native_006b3d20(X86 *c);
+void native_0056d7c0(X86 *c);
+void native_00418f30(X86 *c);
 
 static int s_last_unlock_key = 0;
 static int s_last_freeze_cam_key = 0;
@@ -141,6 +153,182 @@ void native_006703b0(X86 *c) {
     }
 }
 
+/* EnableMaxPerformanceOnShop = 1: reposition button prompt 0x8805e665 after
+ * fn_007b1070 (0x007b11ab already bypassed in game.toml). */
+void native_007b1070(X86 *c) {
+    uint32_t self = c->r[R_ECX];
+    fn_007b1070(c);
+    if (!redux_config_get()->eo_enable_max_perf_shop)
+        return;
+    if (self <= 0x10000u || self + 0x154u >= GUEST_SIZE || rd32(self + 0x150u) != 0x802u)
+        return;
+    uint32_t pkg = rd32(self + 0x10u);
+    if (!pkg)
+        return;
+    uint32_t f_args[2] = {pkg, 0x8805e665u};
+    uint32_t obj = redux_call_cdecl(c, FN_FENG_FIND_OBJECT, 2, f_args);
+    if (obj > 0x10000u && obj < GUEST_SIZE) {
+        uint32_t sc_args[3] = {obj, 0xc3710000u /* -241.0f */, 0x43340000u /* 180.0f */};
+        redux_call_cdecl(c, FN_FENG_SET_CENTER, 3, sc_args);
+    }
+}
+
+/* NoRevLimiter = 1: EngineRacer (vtable 0x008ab78c -> 0x006a05e0) and
+ * EngineDrag (vtable 0x008ac034 -> 0x006b3d20) UseRevLimiter overrides. */
+void native_006a05e0(X86 *c) {
+    if (redux_config_get()->eo_no_rev_limiter) {
+        uint32_t esp = c->r[R_ESP];
+        c->r[R_EAX] = 0u;
+        c->eip = rd32(esp);
+        c->r[R_ESP] = esp + 4u;
+        return;
+    }
+    fn_006a05e0(c);
+}
+
+void native_006b3d20(X86 *c) {
+    if (redux_config_get()->eo_no_rev_limiter) {
+        uint32_t esp = c->r[R_ESP];
+        c->r[R_EAX] = 0u;
+        c->eip = rd32(esp);
+        c->r[R_ESP] = esp + 4u;
+        return;
+    }
+    fn_006b3d20(c);
+}
+
+/* StartingCash + AwardedCash override (FUN_0056d7c0, thiscall, ret 4). */
+void native_0056d7c0(X86 *c) {
+    const ReduxConfig *cfg = redux_config_get();
+    uint32_t self = c->r[R_ECX];
+    uint32_t esp = c->r[R_ESP];
+    uint8_t has_u2 = rd8(esp + 4u);
+    if (self > 0x10000u && self + 0x10u < GUEST_SIZE) {
+        wr32(self + 4u, rd32(self + 4u) | 2u);
+        int32_t cash = (int32_t)rd32(self + 0x0cu);
+        if (has_u2) {
+            int32_t award = cfg->eo_awarded_cash;
+            if (award < -29999)
+                award = -29999;
+            cash += award;
+        }
+        cash += cfg->eo_starting_cash;
+        wr32(self + 0x0cu, (uint32_t)cash);
+    }
+    c->eip = rd32(esp);
+    c->r[R_ESP] = esp + 8u;
+}
+
+/* ZeroBountyFix + HelicopterBountyFix (FUN_00418f30, thiscall, ret 4). */
+void native_00418f30(X86 *c) {
+    const ReduxConfig *cfg = redux_config_get();
+    if (!cfg->eo_zero_bounty_fix && !cfg->eo_helicopter_bounty_fix) {
+        fn_00418f30(c);
+        return;
+    }
+    uint32_t self = c->r[R_ECX];
+    uint32_t esp = c->r[R_ESP];
+    uint32_t ret = rd32(esp);
+    uint32_t cop = rd32(esp + 4u);
+    if (self <= 0x10000u || cop <= 0x10000u || rd8(self + 0xa8u) == 0u) {
+        c->eip = ret;
+        c->r[R_ESP] = esp + 8u;
+        return;
+    }
+
+    uint32_t attr_obj = redux_vcall(c, cop, 0xacu, 0, NULL);
+    if (attr_obj > 0x10000u) {
+        uint32_t heat_idx = rd32(self + 0x98u);
+        if (cfg->eo_zero_bounty_fix && heat_idx >= 10u)
+            heat_idx = 9u;
+        uint32_t inst = redux_vcall(c, attr_obj, 0x94u, 0, NULL);
+        uint32_t ptr = 0u;
+        if (inst > 0x10000u) {
+            uint32_t p_args[2] = {0xc07c8040u, heat_idx};
+            ptr = redux_call_thiscall(c, FN_ATTR_GET_PTR, inst, 2, p_args);
+        }
+        if (!ptr) {
+            uint32_t d_args[1] = {4u};
+            ptr = redux_call_cdecl(c, FN_DEFAULT_DATA_AREA, 1, d_args);
+        }
+        int32_t bounty = ptr ? (int32_t)rd32(ptr) : 0;
+        if (cfg->eo_helicopter_bounty_fix && bounty <= 10)
+            bounty = 100000;
+        wr32(self + 0xf4u, (uint32_t)bounty);
+
+        uint32_t name_ptr = redux_vcall(c, cop, 0x4cu, 0, NULL);
+        uint32_t h_args[1] = {name_ptr};
+        wr32(self + 0xf8u, redux_call_cdecl(c, FN_ATTRIB_HASH32, 1, h_args));
+
+        float timer = redux_rd_f32(self + 0xecu);
+        int32_t mult = 1;
+        if (timer > 0.0f) {
+            mult = (int32_t)rd32(self + 0xf0u);
+            if (mult < 3) {
+                ++mult;
+                wr32(self + 0xf0u, (uint32_t)mult);
+            }
+        } else {
+            wr32(self + 0xecu, 0u);
+            wr32(self + 0xf0u, 1u);
+        }
+        int32_t total = bounty * mult;
+
+        uint32_t inst2 = redux_vcall(c, self, 0x140u, 0, NULL);
+        if (inst2 > 0x10000u) {
+            uint32_t p_args[2] = {0xbef78612u, 0u};
+            uint32_t tptr = redux_call_thiscall(c, FN_ATTR_GET_PTR, inst2, 2, p_args);
+            if (!tptr) {
+                uint32_t d_args[1] = {4u};
+                tptr = redux_call_cdecl(c, FN_DEFAULT_DATA_AREA, 1, d_args);
+            }
+            if (tptr) {
+                uint32_t tbits = rd32(tptr);
+                if (cfg->eo_zero_bounty_fix) {
+                    float tf = 0.0f;
+                    memcpy(&tf, &tbits, sizeof tf);
+                    if (tf >= 120.0f)
+                        tbits = 0x41200000u; /* 10.0f */
+                }
+                wr32(self + 0xecu, tbits);
+            }
+        }
+
+        uint32_t p74 = rd32(self + 0x74u);
+        uint32_t p1c = (p74 > 0x10000u) ? rd32(p74 + 0x1cu) : 0u;
+        if (p1c > 0x10000u) {
+            uint32_t i_args[1] = {0x4037e0u};
+            uint32_t perp = redux_call_thiscall(c, FN_GET_INTERFACE, rd32(p1c + 4u), 1, i_args);
+            if (perp > 0x10000u) {
+                uint32_t b_args[1] = {(uint32_t)total};
+                redux_vcall(c, perp, 0x38u, 1, b_args);
+            }
+        }
+    }
+
+    uint32_t n84 = rd32(self + 0x84u);
+    if (n84 > 0x10000u) {
+        uint32_t o4 = redux_vcall(c, cop, 0x04u, 0, NULL);
+        if (o4 > 0x10000u) {
+            uint32_t id = redux_vcall(c, o4, 0x34u, 0, NULL);
+            uint32_t a58[1] = {id};
+            if (redux_vcall(c, n84, 0x58u, 1, a58))
+                redux_vcall(c, n84, 0x34u, 0, NULL);
+        }
+    }
+
+    int32_t cnt = (int32_t)rd32(self + 0x13cu) + 1;
+    wr32(self + 0x13cu, (uint32_t)cnt);
+    uint32_t g91 = rd32(0x0091e00cu);
+    if (g91 > 0x10000u) {
+        uint32_t e_args[2] = {0x00891120u, redux_f32_bits((float)cnt)};
+        redux_call_thiscall(c, 0x005eda20u, g91, 2, e_args);
+    }
+
+    c->eip = ret;
+    c->r[R_ESP] = esp + 8u;
+}
+
 void redux_extra_options_apply_startup(void) {
     const ReduxConfig *cfg = redux_config_get();
 
@@ -187,6 +375,11 @@ void redux_extra_options_apply_startup(void) {
 
     int car_limit = clamp_int(cfg->eo_purchased_car_limit, 1, 25);
     wr32(SLOT_CAR_LIMIT, (uint32_t)car_limit);
+
+    float flat_mult = 0.4f;
+    if (cfg->eo_better_flat_tires == 1)
+        flat_mult = 0.5f;
+    redux_wr_f32(SLOT_FLAT_TIRE_MULT, flat_mult);
 
     uint32_t eo_flags = rd32(SLOT_EO_FLAGS);
     int max_heat = (eo_flags & REDUX_EO_FLAG_MOD_OVERRIDE)
@@ -247,32 +440,49 @@ void redux_extra_options_tick(X86 *c) {
         return;
 
     /* Global hotkeys (active in menus and races). */
+    int in_race = (rd32(EO_ADDR_GAME_FLOW_STATE) == 6u);
     if (key_edge(cfg->eo_vk_unlock_all, &s_last_unlock_key)) {
         uint8_t next = rd8(EO_ADDR_UNLOCK_ALL) ? 0u : 1u;
         wr8(EO_ADDR_UNLOCK_ALL, next);
         fprintf(stderr, "[redux] ExtraOptions: UnlockAllThings=%u\n", (unsigned)next);
     }
 
-    if (key_edge(cfg->eo_vk_heat_hack, &s_last_heat_hack_key)) {
+    if (key_edge(cfg->eo_vk_heat_hack, &s_last_heat_hack_key) && in_race) {
         s_heat_hack_on = !s_heat_hack_on;
-        int max_heat = clamp_int((int)(redux_rd_f32(SLOT_MAX_HEAT) + 0.5f), 5, 10);
-        int min_heat = clamp_int((int)(redux_rd_f32(SLOT_MIN_HEAT) + 0.5f), 1, max_heat);
-        s_cur_heat = clamp_int(s_cur_heat, min_heat, max_heat);
-        fprintf(stderr, "[redux] ExtraOptions: HeatLevelHack=%s (target=%d, range=%d..%d)\n",
-                s_heat_hack_on ? "ON" : "OFF", s_cur_heat, min_heat, max_heat);
+        int max_heat = clamp_int(cfg->eo_max_heat, 5, 10);
+        int min_heat = clamp_int(cfg->eo_min_heat, 1, max_heat);
+        if (s_heat_hack_on) {
+            redux_wr_f32(SLOT_MAX_HEAT, (float)max_heat);
+            redux_wr_f32(SLOT_MIN_HEAT, (float)min_heat);
+            s_cur_heat = min_heat - 1; /* first PageUp wraps to min_heat */
+        } else if (!cfg->eo_heat_override) {
+            redux_wr_f32(SLOT_MAX_HEAT, 5.0f);
+            redux_wr_f32(SLOT_MIN_HEAT, 1.0f);
+        }
+        fprintf(stderr, "[redux] ExtraOptions: HeatLevelHack=%s (range=%d..%d)\n",
+                s_heat_hack_on ? "ON" : "OFF", min_heat, max_heat);
     }
 
-    if (key_edge(cfg->eo_vk_change_heat, &s_last_change_heat_key)) {
+    if (key_edge(cfg->eo_vk_change_heat, &s_last_change_heat_key) && in_race) {
         int max_heat = clamp_int((int)(redux_rd_f32(SLOT_MAX_HEAT) + 0.5f), 5, 10);
         int min_heat = clamp_int((int)(redux_rd_f32(SLOT_MIN_HEAT) + 0.5f), 1, max_heat);
-        if (!s_heat_hack_on)
+        if (!s_heat_hack_on) {
             s_heat_hack_on = 1;
-        s_cur_heat = (s_cur_heat >= max_heat) ? min_heat : (s_cur_heat + 1);
-        fprintf(stderr, "[redux] ExtraOptions: HeatLevel=%d/%d\n", s_cur_heat, max_heat);
+            s_cur_heat = min_heat - 1;
+        }
+        int span = max_heat - min_heat + 1;
+        if (span < 1)
+            span = 1;
+        int next_i = (s_cur_heat - min_heat + 1) % span;
+        if (next_i < 0)
+            next_i += span;
+        s_cur_heat = next_i + min_heat;
+        call_cdecl1(c, FN_SET_HEAT_LEVEL, redux_f32_bits((float)s_cur_heat));
+        fprintf(stderr, "[redux] ExtraOptions: HeatLevel=%d/%d (applied via 0x00612660)\n",
+                s_cur_heat, max_heat);
     }
 
     /* In-race hotkeys (GameFlowState == 6). */
-    int in_race = (rd32(EO_ADDR_GAME_FLOW_STATE) == 6u);
     if (!in_race) {
         s_player_light_iface = 0u;
         s_headlights_on = 1;

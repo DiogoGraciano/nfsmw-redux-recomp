@@ -2217,3 +2217,126 @@ functions (`41,905` entry points, `505/506` jump tables).
     balanced brightness/VisualTreatment colors matching the main scene, sharp
     anisotropic asphalt/brick/concrete/grass/foliage textures with clean
     mipmaps, and no top cyan line.
+
+### Full Redux `.asi` parity completion (all 14 plugins)
+- **Scope**: closed remaining gaps across the 7 partially/unported plugins in
+  `/mnt/Dados-SSD/Games/NFSMW-Redux/scripts/` (`NFSMWHDReflections`,
+  `NFSMostWanted.WidescreenFix`, `NFSMWExtraOptions`, `NFSMWRaceFixes`,
+  `NFSMWFEShadows`, `NFSMW_XenonEffects`, `NFSMWUnlimiter`), bringing all 14
+  Redux `.asi` plugins to native C parity with `kit/` untouched (`62e7be9`) and
+  `operand_redirects` unchanged (6 entries).
+- **New native modules**:
+  - `native/redux_fe_shadows.c` (`NFSMWFEShadows`): all 8 hooks
+    (`FN_00723fa0`, `FN_0074e160` + `0x0074e367`, `FN_0050d320`, `FN_006e0ab0`,
+    `FN_006e54e0`, `FN_006c8000`, `FN_006c68b0`, `0x006dabb5`) with
+    `SLOT_FE_CAR_SHADING` (`0x00a1eee0`) and `SLOT_FE_SHADOW_WORLD_SHADER`
+    (`0x00a1eee4`).
+  - `native/redux_xenon.c` (`NFSMW_XenonEffects`): permanent resource loading
+    for `GLOBAL\XenonEffects.tpk` (`0x0065fd30`/`0x006616f0`/`0x006626b0`),
+    lazy D3D9 dynamic VB / static IB particle renderer, `EmitterGroup` /
+    `EmitterData` spark & contrail emission, parabolic world-collision raycast
+    + bounce physics, `[Elasticity]` overrides, frame-rate limiters, and all 6
+    hooks (`FN_00508c30`, `FN_006bd620`, `FN_00503d00`, `FN_00509b30`,
+    `FN_00750e20`, `FN_00745f20`).
+- **Completed existing modules & `game.toml`**:
+  - `native/redux_config.{h,c}`: scratchpad slots `0x00a1ee94..0x00a1eef0`,
+    `REDUX_MAX_MANUF` raised `128 -> 256` (`190` loaded), `redux_attrib_hash32()`
+    (Jenkins lookup2, seed `0xabcdef00`), shared `redux_com_call()` (`__stdcall`
+    COM helper used at all 33 D3D9/D3DX COM call sites), expanded `ReduxCarIni`,
+    `ReduxBonusCarEntry`, `ReduxFngFixEntry` (`children[16]`), and
+    Xenon/EO/RF/Unlimiter INI keys.
+  - `native/redux_visuals.c`: `RestoreBackfaceCulling` (`FN_006e2f50`),
+    `RemoveLastGenEffects >= 1` (`FN_00503830`), `OptimizeRenderDistance`
+    (`FN_006cf400`/`FN_006db310`), `FixNOSTrailLength/Position` (`FN_00742950`),
+    `RainDropletsScale` (`FN_006d4620` + `1/aspect`), `0x004fae9a`/`0x004faeb0`,
+    `0x007293d9` (`TEST AH,0x6`), and `SLOT_VEH_REFL_BRIGHT_HALF/FULL`
+    (`0x006c77cc`/`0x006c77d4`).
+  - `native/redux_extra_options.c`: `UnlockBurgerKingChallenge` (`0x0052758d`),
+    6 remaining `HeatLevelOverride` sites, `EnableMaxPerformanceOnShop`,
+    `BetterHandlingWithFlatTires=2` (`SLOT_FLAT_TIRE_MULT`),
+    `BetterRandomRaces`, `LapControllers`/`OpponentControllers` (16 sites),
+    `ShowPercentOn1LapRaces` (`0x0057aa3c..0x0057aa44`), `BustedNISFix` (6 sites
+    `-> JMP 0x0044d968`), `ImmobileCollisionsFix` (`0x0069828e`), unconditional
+    `0x005acbfa NOP` (`FEPlayerCarDB` hash check bypass), live `F7`/`PageUp`/
+    `H`/`O`, `NoRevLimiter` (`FN_006a05e0`/`FN_006b3d20`), `StartingCash`/
+    `AwardedCash` (`FN_0056d7c0`), and `ZeroBountyFix`/`HelicopterBountyFix`
+    (`FN_00418f30`). Removed accidentally enabled `RemoveNeonBarriers` and
+    `ReplayBlacklistRaces` patches (`= 0` in Redux INI).
+  - `native/redux_race_fixes.c`: fixed `DefaultQuickRaceOptions` (`FN_0058fea0`),
+    real `QuickRaceModeSelectHook` (`FN_007aa900`), mode icons/labels incl.
+    9 & 10 (`FN_0056e090`), `FN_0056dd20`, `FN_007ba7c0` + recomp-safe custom
+    widgets on guest vtable `0x008b78c8` (`FN_007ac4f0`/`FN_007ac580`),
+    `FN_007ae8a0`, `FN_007aa8b0`, `FN_0060e030`, `0x0061dc9d NOP` (Tollbooth
+    AI), and `0x0058c7b4 NOP` (Challenge custom pursuit HUD).
+  - `native/redux_unlimiter.c`: `SecondaryLogoFix`,
+    `ChallengeSeriesOpponentNameFix`, `BonusCarsHook` suite (`FN_00590d40` w/
+    dedup, `FN_0058a0d0`, `FN_00576ad0`, `FN_007a3c00`, `FN_007a3c70`,
+    `0x007bf7e5`, `0x007bf95b`), `PaintMenuFix` (`FN_007b27e0`), `FNGFix`
+    (`FN_005bc4d0`), `CopDestroyedStringHook` + `HelicopterBountyFix`
+    (`FN_00595af0`), `AddOnCopsDamageFix` (`FN_0075f5d0`), `EngineType`
+    (`FN_007a5750`/`FN_007a5770`), `RacerNameCount` (`FN_006cba50`, `150`
+    scanned, `0x005dc830`), `RandomPartsHook` (`FN_0075b220`),
+    `MyCarsBackroom` (`FN_007a65c0`, `FN_007a60e0`, `FN_007b1210`,
+    `FN_007bfc50`, `FN_007bfd30`), and `ExtraCustomization` (`FN_007bcdb0`,
+    `FN_007bfbd0`, `FN_007bc3c0`, `FN_007a6e50`, `FN_007b26e0`, `FN_007a5f40`,
+    `FN_007a7030`, `FN_007b63a0`, `FN_007a50e0`, `FN_00737d70`, `FN_00751860`,
+    `FN_0074d780`, `FN_007bd060`, `FN_007b7380`, `FN_007b7dd0`,
+    `SLOT_MAX_RIM_CAT=0x720`, 6 rim bounds, `0x007bcf13 -> 0x608`,
+    `0x007bad34`/`0x007baee0 -> JA 0x007baf58`).
+- **Hidden bugs discovered and fixed**:
+  1. `0x008f935c` sky-dome shrink (replaced by `SLOT_VEH_REFL_BRIGHT_HALF/FULL`).
+  2. `0x007293d9` `TEST AH,0x6` reflection visibility mask.
+  3. `0x0058fea0` overwriting `QuickRaceOptions[0..8].laps` with menu flags.
+  4. `0x005acbfa` `FEPlayerCarDB` hash mismatch rejecting existing `Diogo` save.
+  5. `REDUX_MAX_MANUF` cap (`128 -> 256`, Redux ships 190 entries).
+  6. `on_cop_strs` using `bStringHash` instead of `Attrib::StringHash32`.
+  7. `GetRimBrandIndex` (`native_007a6490`) loop start/return (`i=0`, `i+2`).
+  8. `AddOnCopsDamageFix`, `BonusCars` record deduplication (`0x005af1c0`),
+     `InitTextureTable` (`TEXTURE_NAME` attr via `0x00747ac0` + `0x00668370`),
+     and `UnfreezeKO == 0` guard writing `self + 0x160`.
+  9. `redux_com_call` (`__stdcall` COM) replacing `__thiscall` `redux_vcall`
+     across 33 D3D9/D3DX COM call sites + trailing `0u` `pSharedHandle` on
+     `CreateVertexBuffer`/`CreateIndexBuffer`.
+  10. `XenonEffects`: permanent TPK load, `Attrib::Instance` taking guest
+      `const Attrib::Collection*` (fixing SIGSEGV in `fn_00452380`), `uv_inst`
+      as `this` on `0x00456cb0` + destructor, unshifted `EmitterData` offsets
+      (`+0x80..+0x8c`) + INI-only elasticity, `world_collision_ray`
+      `(-y, z, x, 1)` swizzle + `lifetime = data[+0x6c]*(1-data[+0x88])`, and
+      `fx->Begin(SLOT_VEC_SCRATCH, 0)` with shader save/restore.
+  11. Customize UI: `native_007bcdb0` vanilla icon hashes
+      (`0x6e0ca66c`/`0x3987d054`/`0x3e31ba56`, backroom
+      `0x73272ed2`/`0xc61c8d3a`/`0xe69d4f7c`), `finish_cat_menu` writing
+      `self + 0x1b0` and `self + 0x14c` (fixing `feng: default string er`),
+      and `CO_RIM_BRANDS` header hash `0xe032d89e`.
+- **Two intentional non-ports**:
+  1. `NFSMWHDReflections` `DisableBackFaceCulling = 1` (`0x008fae44 = 0`):
+     negates `RestoreBackfaceCulling`, doubles GPU overdraw, and degrades
+     4096² shadow rendering (previously removed in `8d99f3c`).
+  2. `WidescreenFix` `FixResolutionText = 1`: superseded by `core.nfsmw`'s
+     interactive 40-resolution dropdown (`TABLE_RES_LABEL` + `0x0057e920`).
+- **Final verification**:
+  - `tools/build.py --regenerate --jobs 16`: `36384/36391` functions translated,
+    `41905` entry points, `505/506` jump tables, `0` recovery errors, `0`
+    unapplied patches, `0` warnings in `native/redux_*.c`; `005acbfa NOP`
+    confirmed in `build/recomp/gen/chunk_051.c`.
+  - Both `build/recomp/pop_smoke` and packaged
+    `build/package/SpeedRecomp/SpeedRecomp` rebuilt cleanly.
+  - `pytest -q tests`: `10 passed in 0.05s`.
+  - `tools/test.py`: `693 passed, 3 skipped in 30.83s`.
+  - Vulkan-validated smoke runs (`1280x720`, `RECOMP_GPU_VALIDATE=1`,
+    `RECOMP_D3D9_STATS=1`): all `exit 0`, `0` `VUID-`, `0` `guest thunk ...
+    stopped`, `faults=0`, `guest exit code: 0`, `undeliverable calls: none`:
+    - `smoke_mycars_v2` (`Diogo` loads with `Load complete.`, no damaged-save
+      dialog, Career -> Safe House).
+    - `smoke_mycars_v3` (pre- and post-Customize UI fix: `1/108..3/108`
+      showroom `Civic Si`/`Corolla GT-S`/`Fiat Punto`, `ForceLODA=1 active for
+      ESTILO`, `MyCarsBackroom`, fixed Parts/Perf/Visual icons, `parts` header,
+      `Spoilers 1/12`).
+    - `smoke_qr` v2/v3 (Tollbooth w/ AI opponents `TINKER`/`CAMEO`/`PEORPOL`/
+      `AERO`, `ForceLODA=1 active for CELICAT205`, rain, rounded HD rearview
+      mirror, headlights, `ExtraOptions` hotkeys `HeatLevelHack=ON` /
+      `HeatLevel=1/10` / `Headlights=0/1`, bouncing 3D `XenonEffects`
+      guardrail sparks).
+    - `smoke_qr_mode` (Quick Race -> Custom Race Mode Select carousel:
+      Circuit/Sprint/Drag/Tollbooth/Lap Knockout/Speedtrap + `Skyview & Campus`
+      Track Select).

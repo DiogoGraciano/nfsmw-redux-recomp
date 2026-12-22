@@ -34,6 +34,63 @@ uint32_t redux_bstring_hash(const char *s) {
     return h;
 }
 
+/* Verified Attrib::StringHash32 (0x004519d0 -> 0x004517c0): Jenkins lookup2,
+ * initval 0xabcdef00, returns 0 for NULL or empty strings. */
+#define JENKINS_MIX(a, b, c)                                                                       \
+    do {                                                                                           \
+        (a) -= (b); (a) -= (c); (a) ^= ((c) >> 13);                                                \
+        (b) -= (c); (b) -= (a); (b) ^= ((a) << 8);                                                 \
+        (c) -= (a); (c) -= (b); (c) ^= ((b) >> 13);                                                \
+        (a) -= (b); (a) -= (c); (a) ^= ((c) >> 12);                                                \
+        (b) -= (c); (b) -= (a); (b) ^= ((a) << 16);                                                \
+        (c) -= (a); (c) -= (b); (c) ^= ((b) >> 5);                                                 \
+        (a) -= (b); (a) -= (c); (a) ^= ((c) >> 3);                                                 \
+        (b) -= (c); (b) -= (a); (b) ^= ((a) << 10);                                                \
+        (c) -= (a); (c) -= (b); (c) ^= ((b) >> 15);                                                \
+    } while (0)
+
+uint32_t redux_attrib_hash32(const char *s) {
+    if (!s || !s[0])
+        return 0u;
+    const uint8_t *k = (const uint8_t *)s;
+    uint32_t length = (uint32_t)strlen(s);
+    uint32_t len = length;
+    uint32_t a = 0x9e3779b9u;
+    uint32_t b = 0x9e3779b9u;
+    uint32_t c = 0xabcdef00u;
+
+    while (len >= 12u) {
+        a += (uint32_t)k[0] | ((uint32_t)k[1] << 8) | ((uint32_t)k[2] << 16) |
+             ((uint32_t)k[3] << 24);
+        b += (uint32_t)k[4] | ((uint32_t)k[5] << 8) | ((uint32_t)k[6] << 16) |
+             ((uint32_t)k[7] << 24);
+        c += (uint32_t)k[8] | ((uint32_t)k[9] << 8) | ((uint32_t)k[10] << 16) |
+             ((uint32_t)k[11] << 24);
+        JENKINS_MIX(a, b, c);
+        k += 12;
+        len -= 12u;
+    }
+
+    c += length;
+    switch (len) {
+    case 11: c += ((uint32_t)k[10] << 24); /* fall through */
+    case 10: c += ((uint32_t)k[9] << 16);  /* fall through */
+    case 9:  c += ((uint32_t)k[8] << 8);   /* fall through */
+    case 8:  b += ((uint32_t)k[7] << 24);  /* fall through */
+    case 7:  b += ((uint32_t)k[6] << 16);  /* fall through */
+    case 6:  b += ((uint32_t)k[5] << 8);   /* fall through */
+    case 5:  b += (uint32_t)k[4];          /* fall through */
+    case 4:  a += ((uint32_t)k[3] << 24);  /* fall through */
+    case 3:  a += ((uint32_t)k[2] << 16);  /* fall through */
+    case 2:  a += ((uint32_t)k[1] << 8);   /* fall through */
+    case 1:  a += (uint32_t)k[0];          /* fall through */
+    default: break;
+    }
+    JENKINS_MIX(a, b, c);
+    return c;
+}
+#undef JENKINS_MIX
+
 void redux_write_guest_cstr(uint32_t addr, const char *s, size_t max_len) {
     size_t i = 0;
     for (; i + 1 < max_len && s[i]; ++i)
@@ -113,6 +170,77 @@ void redux_call_cdecl4(X86 *c, uint32_t fn_addr, uint32_t ret_site, const char *
 
     recomp_call(c, fn_addr);
     redux_restore_cpu(c, &saved);
+}
+
+uint32_t redux_call_cdecl(X86 *c, uint32_t fn_addr, int argc, const uint32_t *args) {
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    for (int i = argc - 1; i >= 0; --i) {
+        c->r[R_ESP] -= 4u;
+        wr32(c->r[R_ESP], args[i]);
+    }
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn_addr);
+    uint32_t res = c->r[R_EAX];
+    redux_restore_cpu(c, &saved);
+    return res;
+}
+
+uint32_t redux_call_thiscall(X86 *c, uint32_t fn_addr, uint32_t this_ptr, int argc,
+                             const uint32_t *args) {
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    c->r[R_ECX] = this_ptr;
+    for (int i = argc - 1; i >= 0; --i) {
+        c->r[R_ESP] -= 4u;
+        wr32(c->r[R_ESP], args[i]);
+    }
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn_addr);
+    uint32_t res = c->r[R_EAX];
+    redux_restore_cpu(c, &saved);
+    return res;
+}
+
+uint32_t redux_vcall(X86 *c, uint32_t obj, uint32_t vt_off, int argc, const uint32_t *args) {
+    if (obj <= 0x10000u || obj + 4u >= GUEST_SIZE)
+        return 0u;
+    uint32_t vt = rd32(obj);
+    if (vt <= 0x10000u || vt + vt_off + 4u >= GUEST_SIZE)
+        return 0u;
+    uint32_t fn = rd32(vt + vt_off);
+    if (!fn)
+        return 0u;
+    return redux_call_thiscall(c, fn, obj, argc, args);
+}
+
+/* __stdcall COM method call (IDirect3DDevice9, ID3DXEffect, VB/IB): pushes
+ * args[argc-1..0], then `obj` as [ESP+4] (NOT in ECX). */
+uint32_t redux_com_call(X86 *c, uint32_t obj, uint32_t vt_off, int argc, const uint32_t *args) {
+    if (obj <= 0x10000u || obj + 4u >= GUEST_SIZE)
+        return 0u;
+    uint32_t vt = rd32(obj);
+    if (vt <= 0x10000u || vt + vt_off + 4u >= GUEST_SIZE)
+        return 0u;
+    uint32_t fn = rd32(vt + vt_off);
+    if (!fn)
+        return 0u;
+    ReduxCpuState saved;
+    redux_save_cpu(c, &saved);
+    for (int i = argc - 1; i >= 0; --i) {
+        c->r[R_ESP] -= 4u;
+        wr32(c->r[R_ESP], args[i]);
+    }
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], obj);
+    c->r[R_ESP] -= 4u;
+    wr32(c->r[R_ESP], REDUX_RET_SITE);
+    recomp_call(c, fn);
+    uint32_t res = c->r[R_EAX];
+    redux_restore_cpu(c, &saved);
+    return res;
 }
 
 uint32_t redux_fx_get_param(X86 *c, uint32_t fx, uint32_t vt_off, const char *name) {
@@ -540,6 +668,8 @@ static void on_unlimiter(const char *s, const char *k, const char *v, void *ctx)
             c->unl_expand_memory_pools = parse_int(v);
         else if (redux_ieq(k, "ForceStockPartsOnAddOnOpponents"))
             c->unl_force_stock_parts_ai = parse_int(v);
+        else if (redux_ieq(k, "DisableTextureReplacement"))
+            c->unl_disable_tex_replacement = parse_int(v);
     }
 }
 
@@ -666,7 +796,9 @@ static void on_fe_shadows(const char *s, const char *k, const char *v, void *ctx
 static void on_xenon(const char *s, const char *k, const char *v, void *ctx) {
     ReduxConfig *c = (ReduxConfig *)ctx;
     if (redux_ieq(s, "MAIN")) {
-        if (redux_ieq(k, "UseD3DDeviceTexture"))
+        if (redux_ieq(k, "TexturePack"))
+            copy_str(c->xenon_texture_pack, sizeof c->xenon_texture_pack, v);
+        else if (redux_ieq(k, "UseD3DDeviceTexture"))
             c->xenon_use_d3d_tex = parse_int(v);
         else if (redux_ieq(k, "Contrails"))
             c->xenon_contrails = parse_int(v);
@@ -678,6 +810,10 @@ static void on_xenon(const char *s, const char *k, const char *v, void *ctx) {
             c->xenon_use_cg_style = parse_int(v);
         else if (redux_ieq(k, "ContrailSpeed"))
             c->xenon_contrail_speed = parse_f32(v);
+        else if (redux_ieq(k, "LimitContrailRate"))
+            c->xenon_limit_contrail_rate = parse_int(v);
+        else if (redux_ieq(k, "LimitSparkRate"))
+            c->xenon_limit_spark_rate = parse_int(v);
     } else if (redux_ieq(s, "Limits")) {
         if (redux_ieq(k, "ContrailTargetFPS"))
             c->xenon_contrail_target_fps = parse_f32(v);
@@ -693,6 +829,20 @@ static void on_xenon(const char *s, const char *k, const char *v, void *ctx) {
             c->xenon_max_particles = parse_int(v);
         else if (redux_ieq(k, "NGEffectListSize"))
             c->xenon_effect_list_size = parse_int(v);
+    } else if (redux_ieq(s, "Elasticity")) {
+        if (c->xenon_elasticity_count < REDUX_MAX_ELASTICITY && k[0]) {
+            uint32_t h = 0u;
+            if (k[0] == '0' && (k[1] == 'x' || k[1] == 'X') && k[2]) {
+                char *end = NULL;
+                unsigned long hv = strtoul(k, &end, 16);
+                h = (end && *end == '\0') ? (uint32_t)hv : redux_attrib_hash32(k);
+            } else {
+                h = redux_attrib_hash32(k);
+            }
+            c->xenon_elasticity[c->xenon_elasticity_count].hash = h;
+            c->xenon_elasticity[c->xenon_elasticity_count].value = parse_f32(v);
+            c->xenon_elasticity_count++;
+        }
     }
 }
 
@@ -720,6 +870,26 @@ static void on_extra_options(const char *s, const char *k, const char *v, void *
     } else if (redux_ieq(s, "LapControllers")) {
         if (redux_ieq(k, "UnfreezeKO"))
             c->eo_unfreeze_ko = parse_int(v);
+        else if (redux_ieq(k, "Minimum"))
+            c->eo_lap_min = parse_int(v);
+        else if (redux_ieq(k, "Maximum"))
+            c->eo_lap_max = parse_int(v);
+        else if (redux_ieq(k, "RandomRace"))
+            c->eo_lap_random = parse_int(v);
+    } else if (redux_ieq(s, "OpponentControllers")) {
+        if (redux_ieq(k, "Minimum"))
+            c->eo_opp_min = parse_int(v);
+        else if (redux_ieq(k, "Maximum"))
+            c->eo_opp_max = parse_int(v);
+        else if (redux_ieq(k, "RandomRace"))
+            c->eo_opp_random = parse_int(v);
+    } else if (redux_ieq(s, "TrafficControllers")) {
+        if (redux_ieq(k, "Low"))
+            c->eo_traffic_low = parse_int(v);
+        else if (redux_ieq(k, "Medium"))
+            c->eo_traffic_med = parse_int(v);
+        else if (redux_ieq(k, "High"))
+            c->eo_traffic_high = parse_int(v);
     } else if (redux_ieq(s, "Menu")) {
         if (redux_ieq(k, "ShowSpecialVinyls"))
             c->eo_show_special_vinyls = parse_int(v);
@@ -727,6 +897,8 @@ static void on_extra_options(const char *s, const char *k, const char *v, void *
             c->eo_car_select_steer_angle = parse_f32(v);
         else if (redux_ieq(k, "AllowLongerProfileNames"))
             c->eo_allow_longer_profile_names = parse_int(v);
+        else if (redux_ieq(k, "ShowLanguageSelectScreen"))
+            c->eo_show_lang_select = parse_int(v);
     } else if (redux_ieq(s, "Gameplay")) {
         if (redux_ieq(k, "UnlockAllThings"))
             c->eo_unlock_all = parse_int(v);
@@ -748,6 +920,16 @@ static void on_extra_options(const char *s, const char *k, const char *v, void *
             c->eo_world_map_anywhere = parse_int(v);
         else if (redux_ieq(k, "SkipTrackAnywhere"))
             c->eo_skip_track_anywhere = parse_int(v);
+        else if (redux_ieq(k, "EnableMaxPerformanceOnShop"))
+            c->eo_enable_max_perf_shop = parse_int(v);
+        else if (redux_ieq(k, "BetterHandlingWithFlatTires"))
+            c->eo_better_flat_tires = parse_int(v);
+        else if (redux_ieq(k, "BetterRandomRaces"))
+            c->eo_better_random_races = parse_int(v);
+        else if (redux_ieq(k, "StartingCash"))
+            c->eo_starting_cash = parse_int(v);
+        else if (redux_ieq(k, "AwardedCash"))
+            c->eo_awarded_cash = parse_int(v);
         else if (redux_ieq(k, "SBRechargeTime"))
             c->eo_sb_recharge_time = parse_f32(v);
         else if (redux_ieq(k, "SBRechargeSpeedLimit"))
@@ -795,6 +977,14 @@ static void on_extra_options(const char *s, const char *k, const char *v, void *
             c->eo_busted_nis_fix = parse_int(v);
         else if (redux_ieq(k, "ImmobileCollisionsFix"))
             c->eo_immobile_collisions_fix = parse_int(v);
+        else if (redux_ieq(k, "HelicopterBountyFix"))
+            c->eo_helicopter_bounty_fix = parse_int(v);
+        else if (redux_ieq(k, "ZeroBountyFix"))
+            c->eo_zero_bounty_fix = parse_int(v);
+        else if (redux_ieq(k, "CarSkinFix"))
+            c->eo_car_skin_fix = parse_int(v);
+        else if (redux_ieq(k, "DDayFix"))
+            c->eo_dday_fix = parse_int(v);
     } else if (redux_ieq(s, "Misc")) {
         if (redux_ieq(k, "SkipMovies"))
             c->eo_skip_movies = parse_int(v);
@@ -828,7 +1018,7 @@ static int race_mode_index(const char *s) {
 static void on_race_fixes(const char *s, const char *k, const char *v, void *ctx) {
     ReduxConfig *c = (ReduxConfig *)ctx;
     if (redux_ieq(s, "Main")) {
-        if (redux_ieq(k, "QuickRaceModeSelectMenuHook"))
+        if (redux_ieq(k, "QuickRaceModeSelectMenuHook") || redux_ieq(k, "QuickRaceModeSelectHook"))
             c->rf_mode_select_hook = parse_int(v);
         else if (redux_ieq(k, "QuickRaceTrackOptionsHook"))
             c->rf_track_options_hook = parse_int(v);
@@ -836,6 +1026,10 @@ static void on_race_fixes(const char *s, const char *k, const char *v, void *ctx
             c->rf_challenge_series_fixes = parse_int(v);
         else if (redux_ieq(k, "LANFixes"))
             c->rf_lan_fixes = parse_int(v);
+        return;
+    }
+    if (redux_ieq(s, "Cashgrab") && redux_ieq(k, "ShowCashbagMessage")) {
+        c->rf_show_cashbag_message = parse_int(v);
         return;
     }
     if (redux_ieq(s, "StartingPursuitCondition")) {
@@ -893,11 +1087,94 @@ static void on_car_ini(const char *s, const char *k, const char *v, void *ctx) {
             ci->mirrors = parse_int(v);
         else if (redux_ieq(k, "Attachments"))
             ci->attachments = parse_int(v);
+    } else if (redux_ieq(s, "Visual")) {
+        if (redux_ieq(k, "Paint"))
+            ci->paint = parse_int(v);
+        else if (redux_ieq(k, "Vinyls"))
+            ci->vinyls = parse_int(v);
+        else if (redux_ieq(k, "RimPaint"))
+            ci->rim_paint = parse_int(v);
+        else if (redux_ieq(k, "WindowTint"))
+            ci->window_tint = parse_int(v);
+        else if (redux_ieq(k, "Decals"))
+            ci->decals = parse_int(v);
+        else if (redux_ieq(k, "DecalsWindshield"))
+            ci->decals_windshield = parse_int(v);
+        else if (redux_ieq(k, "DecalsRearWindow"))
+            ci->decals_rear_window = parse_int(v);
+        else if (redux_ieq(k, "DecalsLeftDoor"))
+            ci->decals_left_door = parse_int(v);
+        else if (redux_ieq(k, "DecalsRightDoor"))
+            ci->decals_right_door = parse_int(v);
+        else if (redux_ieq(k, "DecalsLeftQuarter"))
+            ci->decals_left_quarter = parse_int(v);
+        else if (redux_ieq(k, "DecalsRightQuarter"))
+            ci->decals_right_quarter = parse_int(v);
+        else if (redux_ieq(k, "Numbers"))
+            ci->numbers = parse_int(v);
+        else if (redux_ieq(k, "CustomGauges"))
+            ci->custom_gauges = parse_int(v);
+        else if (redux_ieq(k, "Driver"))
+            ci->driver = parse_int(v);
+        else if (redux_ieq(k, "LicensePlate"))
+            ci->license_plate = parse_int(v);
+        else if (redux_ieq(k, "Tires"))
+            ci->tires = parse_int(v);
     } else if (redux_ieq(s, "RandomParts")) {
         if (redux_ieq(k, "ForceCustomizationLevel"))
             ci->random_force_level = parse_int(v);
         else if (redux_ieq(k, "CustomRandomParts"))
             ci->custom_random_parts = parse_int(v);
+        else if (redux_ieq(k, "BodyKits"))
+            ci->rp_body_kits = parse_int(v);
+        else if (redux_ieq(k, "Spoilers"))
+            ci->rp_spoilers = parse_int(v);
+        else if (redux_ieq(k, "Rims"))
+            ci->rp_rims = parse_int(v);
+        else if (redux_ieq(k, "Hoods"))
+            ci->rp_hoods = parse_int(v);
+        else if (redux_ieq(k, "RoofScoops"))
+            ci->rp_roof_scoops = parse_int(v);
+        else if (redux_ieq(k, "Interior"))
+            ci->rp_interior = parse_int(v);
+        else if (redux_ieq(k, "Roof"))
+            ci->rp_roof = parse_int(v);
+        else if (redux_ieq(k, "Brakes"))
+            ci->rp_brakes = parse_int(v);
+        else if (redux_ieq(k, "Headlights"))
+            ci->rp_headlights = parse_int(v);
+        else if (redux_ieq(k, "Taillights"))
+            ci->rp_taillights = parse_int(v);
+        else if (redux_ieq(k, "Mirrors"))
+            ci->rp_mirrors = parse_int(v);
+        else if (strncmp(k, "Attachment", 10) == 0 && k[10] >= '0' && k[10] <= '9' && !k[11])
+            ci->rp_att[k[10] - '0'] = parse_int(v);
+        else if (redux_ieq(k, "Paint"))
+            ci->rp_paint = parse_int(v);
+        else if (redux_ieq(k, "Vinyls"))
+            ci->rp_vinyls = parse_int(v);
+        else if (redux_ieq(k, "RimPaint"))
+            ci->rp_rim_paint = parse_int(v);
+        else if (redux_ieq(k, "WindowTint"))
+            ci->rp_window_tint = parse_int(v);
+        else if (strncmp(k, "DecalsWindshield", 16) == 0 && k[16] >= '1' && k[16] <= '8' && !k[17])
+            ci->rp_decals_ws[k[16] - '1'] = parse_int(v);
+        else if (strncmp(k, "DecalsRearWindow", 16) == 0 && k[16] >= '1' && k[16] <= '8' && !k[17])
+            ci->rp_decals_rw[k[16] - '1'] = parse_int(v);
+        else if (strncmp(k, "DecalsLeftDoor", 14) == 0 && k[14] >= '1' && k[14] <= '8' && !k[15])
+            ci->rp_decals_ld[k[14] - '1'] = parse_int(v);
+        else if (strncmp(k, "DecalsRightDoor", 15) == 0 && k[15] >= '1' && k[15] <= '8' && !k[16])
+            ci->rp_decals_rd[k[15] - '1'] = parse_int(v);
+        else if (strncmp(k, "DecalsLeftQuarter", 17) == 0 && k[17] >= '1' && k[17] <= '8' && !k[18])
+            ci->rp_decals_lq[k[17] - '1'] = parse_int(v);
+        else if (strncmp(k, "DecalsRightQuarter", 18) == 0 && k[18] >= '1' && k[18] <= '8' && !k[19])
+            ci->rp_decals_rq[k[18] - '1'] = parse_int(v);
+        else if (redux_ieq(k, "Driver"))
+            ci->rp_driver = parse_int(v);
+        else if (redux_ieq(k, "LicensePlate"))
+            ci->rp_license_plate = parse_int(v);
+        else if (redux_ieq(k, "Tires"))
+            ci->rp_tires = parse_int(v);
     }
 }
 
@@ -924,7 +1201,7 @@ static void on_cop_strs(const char *s, const char *k, const char *v, void *ctx) 
     ReduxCopStrEntry *e = &c->cop_strs[idx];
     if (redux_ieq(k, "PVehicle")) {
         copy_str(e->pvehicle, sizeof e->pvehicle, v);
-        e->pvehicle_hash = redux_bstring_hash(v);
+        e->pvehicle_hash = redux_attrib_hash32(v);
     } else if (redux_ieq(k, "String")) {
         copy_str(e->string_label, sizeof e->string_label, v);
     }
@@ -936,12 +1213,24 @@ static void on_bonus_cars(const char *s, const char *k, const char *v, void *ctx
         return;
     if (strncmp(s, "BonusCar", 8) != 0)
         return;
-    int idx = parse_int(s + 8);
-    if (idx < 0 || idx >= REDUX_MAX_BONUS_CARS)
-        return;
-    if (idx + 1 > c->bonus_car_count)
-        c->bonus_car_count = idx + 1;
-    ReduxBonusCarEntry *e = &c->bonus_cars[idx];
+    int bonus_id = parse_int(s + 8);
+    ReduxBonusCarEntry *e = NULL;
+    for (int i = 0; i < c->bonus_car_count; ++i) {
+        if (c->bonus_cars[i].bonus_id == bonus_id) {
+            e = &c->bonus_cars[i];
+            break;
+        }
+    }
+    if (!e) {
+        if (c->bonus_car_count >= REDUX_MAX_BONUS_CARS)
+            return;
+        e = &c->bonus_cars[c->bonus_car_count++];
+        memset(e, 0, sizeof *e);
+        e->bonus_id = bonus_id;
+        e->car_record_id = 0xffffffffu;
+        e->category = 0x000f0008u;
+        e->blacklist = 15;
+    }
     if (redux_ieq(k, "PresetName"))
         copy_str(e->preset, sizeof e->preset, v);
     else if (redux_ieq(k, "CarRecordID"))
@@ -954,6 +1243,8 @@ static void on_bonus_cars(const char *s, const char *k, const char *v, void *ctx
         e->unlock_type = parse_int(v);
     else if (redux_ieq(k, "Blacklist"))
         e->blacklist = parse_int(v);
+    else if (redux_ieq(k, "UnlockConditionString"))
+        copy_str(e->unlock_string, sizeof e->unlock_string, v);
 }
 
 static void on_fng_fixes(const char *s, const char *k, const char *v, void *ctx) {
@@ -972,6 +1263,11 @@ static void on_fng_fixes(const char *s, const char *k, const char *v, void *ctx)
         copy_str(e->prefix, sizeof e->prefix, v);
     else if (redux_ieq(k, "NumberOfObjects"))
         e->count = parse_int(v);
+    else if (strncmp(k, "Child", 5) == 0 && k[5] >= '1' && k[5] <= '9') {
+        int cidx = parse_int(k + 5) - 1;
+        if (cidx >= 0 && cidx < 16)
+            copy_str(e->children[cidx], sizeof e->children[cidx], v);
+    }
 }
 
 static void on_rim_brands(const char *s, const char *k, const char *v, void *ctx) {
@@ -1074,9 +1370,12 @@ static void set_defaults(ReduxConfig *c) {
     c->fe_disable_shadows_on_cars = 1;
     c->fe_restore_shadows = 1;
 
+    copy_str(c->xenon_texture_pack, sizeof c->xenon_texture_pack, "GLOBAL\\XenonEffects.tpk");
     c->xenon_use_d3d_tex = 1;
     c->xenon_contrails = 1;
     c->xenon_contrail_speed = 44.0f;
+    c->xenon_limit_contrail_rate = 1;
+    c->xenon_limit_spark_rate = 1;
     c->xenon_contrail_target_fps = 30.0f;
     c->xenon_spark_target_fps = 60.0f;
     c->xenon_contrail_min_intensity = 0.1f;
@@ -1133,11 +1432,31 @@ static void set_defaults(ReduxConfig *c) {
     c->eo_unfreeze_ko = 1;
     c->eo_busted_nis_fix = 1;
     c->eo_immobile_collisions_fix = 1;
+    c->eo_enable_max_perf_shop = 1;
+    c->eo_better_flat_tires = 2;
+    c->eo_better_random_races = 1;
+    c->eo_starting_cash = 1;
+    c->eo_awarded_cash = 10000;
+    c->eo_lap_min = 0;
+    c->eo_lap_max = 127;
+    c->eo_lap_random = 127;
+    c->eo_opp_min = 0;
+    c->eo_opp_max = 6;
+    c->eo_opp_random = 6;
+    c->eo_traffic_low = 10;
+    c->eo_traffic_med = 30;
+    c->eo_traffic_high = 50;
+    c->eo_helicopter_bounty_fix = 1;
+    c->eo_zero_bounty_fix = 1;
+    c->eo_car_skin_fix = 1;
+    c->eo_dday_fix = 1;
+    c->eo_show_lang_select = 1;
 
     c->rf_mode_select_hook = 1;
     c->rf_track_options_hook = 1;
     c->rf_challenge_series_fixes = 1;
     c->rf_lan_fixes = 1;
+    c->rf_show_cashbag_message = 1;
     c->rf_min_pursuit_cond = 1;
     c->rf_max_pursuit_cond = 5;
     for (int i = 0; i < REDUX_RF_MODE_COUNT; ++i) {
@@ -1155,7 +1474,30 @@ static void set_defaults(ReduxConfig *c) {
     c->general_car_ini.rims = 1;
     c->general_car_ini.hoods = 1;
     c->general_car_ini.roof_scoops = 1;
+    c->general_car_ini.paint = 1;
+    c->general_car_ini.vinyls = 1;
+    c->general_car_ini.rim_paint = 1;
+    c->general_car_ini.window_tint = 1;
+    c->general_car_ini.decals = 1;
+    c->general_car_ini.decals_windshield = 1;
+    c->general_car_ini.decals_rear_window = 1;
+    c->general_car_ini.decals_left_door = 1;
+    c->general_car_ini.decals_right_door = 1;
+    c->general_car_ini.decals_left_quarter = 1;
+    c->general_car_ini.decals_right_quarter = 1;
+    c->general_car_ini.numbers = 1;
+    c->general_car_ini.custom_gauges = 1;
+    c->general_car_ini.license_plate = 1;
     c->general_car_ini.random_force_level = -2;
+    c->general_car_ini.rp_body_kits = 1;
+    c->general_car_ini.rp_spoilers = 1;
+    c->general_car_ini.rp_rims = 1;
+    c->general_car_ini.rp_hoods = 1;
+    c->general_car_ini.rp_roof_scoops = 1;
+    c->general_car_ini.rp_paint = 1;
+    c->general_car_ini.rp_vinyls = 1;
+    c->general_car_ini.rp_rim_paint = 1;
+    c->general_car_ini.rp_window_tint = 1;
 }
 
 void redux_config_reload(void) {

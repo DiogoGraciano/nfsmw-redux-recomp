@@ -12,6 +12,12 @@ void native_006bd7c0(X86 *c);
 void native_006d71f0(X86 *c);
 void native_006e6e40(X86 *c);
 void native_00750b10(X86 *c);
+void native_006e2f50(X86 *c);
+void native_00503830(X86 *c);
+void native_006cf400(X86 *c);
+void native_006db310(X86 *c);
+void native_00742950(X86 *c);
+void native_006d4620(X86 *c);
 
 /* Verified speed.exe.bak graphics globals (from LoadSettings 0x006c1c00). */
 #define GFX_CAR_REFL_DETAIL    0x009017b8u /* g_CarEnvironmentMapEnable */
@@ -35,7 +41,13 @@ void native_00750b10(X86 *c);
 #define REFL_MIRROR_W          0x008f9008u
 #define REFL_MIRROR_H          0x008f900cu
 #define REFL_VEH_RES_GLOBAL    0x008f8ff4u
-#define REFL_VEH_BRIGHTNESS    0x008f935cu
+#define SKY_DOME_SCALE_ADDR    0x008f935cu /* sole reader: FUN_006db310 @ 0x006db5be */
+#define GFX_CULL_MODE_ADDR     0x008fae6cu
+#define FE_CAR_REFL_FLUSH_RET  0x006def42u
+#define VIEW_PROJ_MAIN_RET     0x006e73bdu
+#define NOS_TRAIL_CALL_RET     0x007450edu
+#define REDIR_FRAME_TIME       0x00a1e800u
+#define NOS_REPEAT_COUNT       0x00903694u
 #define PLAYER_SETTINGS_LIST   0x0091cf90u
 #define SHADOW_SLOPE_BIAS_ADDR 0x00901abcu
 #define BACKBUF_W_ADDR         0x00982be4u
@@ -806,6 +818,264 @@ void native_00750b10(X86 *c) {
     fn_00750b10(c);
 }
 
+/* HDReflections RestoreBackfaceCulling = 1: flip cull mode during the FE car
+ * upside-down reflection flush (0x006def3d -> ret 0x006def42). */
+void native_006e2f50(X86 *c) {
+    if (rd32(c->r[R_ESP]) == FE_CAR_REFL_FLUSH_RET && redux_config_get()->refl_restore_bfc) {
+        wr32(GFX_CULL_MODE_ADDR, 3u); /* D3DCULL_CCW */
+        fn_006e2f50(c);
+        wr32(GFX_CULL_MODE_ADDR, 2u); /* D3DCULL_CW */
+        return;
+    }
+    fn_006e2f50(c);
+}
+
+/* HDReflections RemoveLastGenEffects >= 1: skip 6th-gen sun flare billboards. */
+void native_00503830(X86 *c) {
+    if (redux_config_get()->refl_remove_lastgen >= 1) {
+        c->eip = rd32(c->r[R_ESP]);
+        c->r[R_ESP] += 4u;
+        return;
+    }
+    fn_00503830(c);
+}
+
+/* HDReflections OptimizeRenderDistance = 1: trim far clip for mirror/cubemaps. */
+void native_006cf400(X86 *c) {
+    uint32_t esp = c->r[R_ESP];
+    if (rd32(esp) == VIEW_PROJ_MAIN_RET && redux_config_get()->refl_optimize_dist) {
+        uint32_t view = rd32(esp + 4u);
+        if (view > 0x10000u && view + 8u < GUEST_SIZE) {
+            int32_t vid = (int32_t)rd32(view + 4u);
+            if (vid >= 18)
+                wr32(esp + 0x0cu, 0x42c80000u); /* 100.0f for cubemap faces */
+            else if (vid == 3)
+                wr32(esp + 0x0cu, 0x43400000u); /* 192.0f for rearview mirror */
+        }
+    }
+    fn_006cf400(c);
+}
+
+/* HDReflections OptimizeRenderDistance = 1: shrink sky dome inside mirror and
+ * cubemap far clip planes without altering the main view global 0x008f935c. */
+void native_006db310(X86 *c) {
+    if (redux_config_get()->refl_optimize_dist) {
+        uint32_t view = rd32(c->r[R_ESP] + 4u);
+        if (view > 0x10000u && view + 8u < GUEST_SIZE) {
+            int32_t vid = (int32_t)rd32(view + 4u);
+            if (vid >= 18 || vid == 3) {
+                uint32_t saved = rd32(SKY_DOME_SCALE_ADDR);
+                wr32(SKY_DOME_SCALE_ADDR, 0x3f000000u); /* 0.5f */
+                fn_006db310(c);
+                wr32(SKY_DOME_SCALE_ADDR, saved);
+                return;
+            }
+        }
+    }
+    fn_006db310(c);
+}
+
+/* WidescreenFix FixNOSTrailLength + FixNOSTrailPosition (0x007450e8 -> ret 0x007450ed). */
+void native_00742950(X86 *c) {
+    uint32_t esp = c->r[R_ESP];
+    const ReduxConfig *cfg = redux_config_get();
+    if (rd32(esp) == NOS_TRAIL_CALL_RET && cfg->wsf_fix_nos_trail_len) {
+        float ft = redux_rd_f32(REDIR_FRAME_TIME);
+        float sim_rate = (ft > 1e-4f && ft < 0.1f) ? (1.0f / ft) : 60.0f;
+        float len_scale = (sim_rate / 60.0f) * redux_rd_f32(SLOT_NOS_TRAIL_LEN);
+
+        uint32_t pos_ptr = rd32(esp + 0x08u);
+        uint32_t p_old = c->r[R_ESI];
+        int32_t idx = (int32_t)rd32(esp + 0x34u);
+        int32_t repeat = (int32_t)rd32(NOS_REPEAT_COUNT);
+        if (pos_ptr > 0x10000u && pos_ptr + 12u < GUEST_SIZE && p_old > 0x10000u &&
+            p_old + 12u < GUEST_SIZE && repeat > 0) {
+            float t = (float)idx / (float)repeat;
+            for (uint32_t k = 0; k < 3u; ++k) {
+                float d = redux_rd_f32(esp + 0x4cu + k * 4u) * len_scale;
+                float o = redux_rd_f32(p_old + k * 4u);
+                redux_wr_f32(pos_ptr + k * 4u, o + d * t);
+            }
+        }
+
+        if (cfg->wsf_fix_nos_trail_pos) {
+            float pos_scale = redux_rd_f32(SLOT_NOS_TRAIL_POS) * len_scale;
+            if (pos_scale > 1.0f) {
+                uint32_t mat_ptr = rd32(esp + 0x0cu);
+                if (mat_ptr > 0x10000u && mat_ptr + 64u < GUEST_SIZE) {
+                    for (uint32_t k = 0; k < 16u; ++k)
+                        wr32(SLOT_MAT_SCRATCH + k * 4u, rd32(mat_ptr + k * 4u));
+                    static const uint32_t kScaled[5] = {0u, 4u, 8u, 0x20u, 0x24u};
+                    for (uint32_t k = 0; k < 5u; ++k) {
+                        uint32_t off = SLOT_MAT_SCRATCH + kScaled[k];
+                        redux_wr_f32(off, redux_rd_f32(off) * pos_scale);
+                    }
+                    wr32(esp + 0x0cu, SLOT_MAT_SCRATCH);
+                }
+            }
+        }
+    }
+    fn_00742950(c);
+}
+
+/* WidescreenFix RainDropletsScale + aspect-corrected circular droplets
+ * (replaces FUN_006d4620, cdecl 1 arg, 1 caller at 0x006df7ec). */
+void native_006d4620(X86 *c) {
+    uint32_t esp = c->r[R_ESP];
+    uint32_t ret = rd32(esp);
+    uint32_t rain_ptr = rd32(0x009196b8u);
+    int32_t count = (rain_ptr > 0x10000u && rain_ptr + 4u < GUEST_SIZE)
+                        ? (int32_t)rd32(rain_ptr)
+                        : 0;
+    if (count <= 0) {
+        c->eip = ret;
+        c->r[R_ESP] = esp + 4u;
+        return;
+    }
+
+    uint8_t use_cur_rt = rd8(esp + 4u);
+    uint32_t pp = rd32(VT_PINGPONG_IDX);
+    uint32_t dst_surf = 0u;
+    if (use_cur_rt) {
+        dst_surf = rd32(0x00982a28u);
+    } else {
+        uint32_t next_pp = (pp + 1u) & 1u;
+        dst_surf = rd32(VT_SURF_ARRAY_ADDR + next_pp * 4u);
+        wr32(VT_PINGPONG_IDX, next_pp);
+    }
+    uint32_t src_tex = rd32(VT_TEX_ARRAY_ADDR + (pp & 1u) * 4u);
+    uint32_t dev = rd32(REDUX_D3D_DEVICE_PTR);
+    uint32_t shader = rd32(0x0093deb0u);
+    if (!dev || dev >= GUEST_SIZE || !shader || shader >= GUEST_SIZE || !dst_surf || !src_tex) {
+        fn_006d4620(c);
+        return;
+    }
+
+    uint32_t copy_args[5] = {dst_surf, src_tex, 1u, 0x008f94f4u, 0u};
+    redux_call_cdecl(c, 0x006d2cd0u, 5, copy_args);
+
+    uint32_t rt_args[2] = {0u, dst_surf};
+    redux_com_call(c, dev, 0x94u, 2, rt_args); /* SetRenderTarget(0, dst_surf) */
+    uint32_t ds_args[1] = {0u};
+    redux_com_call(c, dev, 0x9cu, 1, ds_args); /* SetDepthStencilSurface(NULL) */
+
+    wr32(REDUX_CURRENT_SHADER_PTR, shader);
+    redux_vcall(c, shader, 0x04u, 0, NULL); /* sh->Begin() */
+    uint32_t decl = rd32(shader + 0x4cu);
+    uint32_t decl_args[1] = {decl};
+    redux_com_call(c, dev, 0x15cu, 1, decl_args); /* SetVertexDeclaration */
+
+    uint32_t fx = rd32(shader + 0x48u);
+    uint32_t tbl = rd32(shader + 0x44u);
+    if (!fx || fx >= GUEST_SIZE || !tbl || tbl >= GUEST_SIZE) {
+        redux_vcall(c, shader, 0x08u, 0, NULL);
+        wr32(REDUX_CURRENT_SHADER_PTR, 0u);
+        c->eip = ret;
+        c->r[R_ESP] = esp + 4u;
+        return;
+    }
+
+    /* Scratch area on guest stack below all subsequent nested calls:
+     * +0x00: passes (4B), +0x04..+0x13: x,y,alpha,size (16B),
+     * +0x14..+0x23: vec4 (16B), +0x24..+0x83: 4 x 24B vertices (96B). */
+    uint32_t scratch = (esp - 0xa0u) & ~0xfu;
+    c->r[R_ESP] = scratch;
+    wr32(scratch, 0u);
+    uint32_t begin_args[2] = {scratch, 0u};
+    redux_com_call(c, fx, 0xfcu, 2, begin_args);
+
+    redux_fx_set_texture(c, fx, rd32(tbl + 0x22cu), src_tex);
+
+    uint32_t h_args[1] = {0x008af9f8u}; /* "RAINDROPPC" */
+    uint32_t rd_hash = redux_call_cdecl(c, 0x00460bf0u, 1, h_args);
+    uint32_t ti_args[3] = {rd_hash, 1u, 0u};
+    uint32_t ti = redux_call_cdecl(c, 0x00503400u, 3, ti_args);
+    if (ti > 0x10000u && ti + 4u < GUEST_SIZE) {
+        uint32_t plat = rd32(ti);
+        if (plat > 0x10000u && plat + 0x1cu < GUEST_SIZE) {
+            uint32_t d3d_tex = rd32(plat + 0x18u);
+            if (d3d_tex)
+                redux_fx_set_texture(c, fx, rd32(tbl + 0x2ccu), d3d_tex);
+        }
+    }
+
+    uint32_t bb_w = rd32(BACKBUF_W_ADDR);
+    uint32_t bb_h = rd32(BACKBUF_H_ADDR);
+    float rain_scale = redux_rd_f32(SLOT_RAIN_SCALE);
+    if (rain_scale <= 0.0f)
+        rain_scale = 0.5f;
+    float rain_x = rain_scale * ((bb_w > 0u && bb_h > 0u) ? ((float)bb_h / (float)bb_w) : 0.75f);
+    float c_alpha = redux_rd_f32(0x008959e4u);
+    float c_size = redux_rd_f32(0x008af9f4u);
+    float c_off = redux_rd_f32(0x008910f0u);
+
+    uint32_t verts_addr = scratch + 0x24u;
+    uint32_t h_alpha = rd32(tbl + 0xa74u);
+    uint32_t h_rect = rd32(tbl + 0xa4cu);
+
+    count = (int32_t)rd32(rain_ptr);
+    for (int32_t i = 0; i < count; ++i) {
+        wr32(scratch + 0x04u, 0u);
+        wr32(scratch + 0x08u, 0u);
+        wr32(scratch + 0x0cu, 0x3f800000u);
+        wr32(scratch + 0x10u, 0u);
+        uint32_t qargs[6] = {
+            (uint32_t)i,      scratch + 0x04u, scratch + 0x08u,
+            scratch + 0x0cu,  scratch + 0x10u, 0u,
+        };
+        redux_call_cdecl(c, 0x0073cfa0u, 6, qargs);
+
+        float x = redux_rd_f32(scratch + 0x04u);
+        float y = redux_rd_f32(scratch + 0x08u);
+        float alpha = redux_rd_f32(scratch + 0x0cu);
+        float size = redux_rd_f32(scratch + 0x10u);
+
+        redux_fx_set_float(c, fx, h_alpha, alpha * c_alpha);
+        float s = size * c_size;
+        float k = s * c_off;
+        float vec4[4] = {x - k, y + k, s, -s};
+        redux_fx_set_vec4(c, fx, h_rect, vec4);
+
+        float x0 = 2.0f * x - 1.0f;
+        float y0 = 1.0f - 2.0f * y;
+        float x1 = x0 + s * rain_x;
+        float y1 = y0 + s * rain_scale;
+        const float vtx[4][6] = {
+            {x0, y0, 0.0f, 0.0f, 0.0f, 0.0f},
+            {x1, y0, 0.0f, 0.0f, 1.0f, 0.0f},
+            {x0, y1, 0.0f, 0.0f, 0.0f, 1.0f},
+            {x1, y1, 0.0f, 0.0f, 1.0f, 1.0f},
+        };
+        for (uint32_t vi = 0; vi < 4u; ++vi) {
+            uint32_t dst = verts_addr + vi * 0x18u;
+            redux_wr_f32(dst + 0x00u, vtx[vi][0]);
+            redux_wr_f32(dst + 0x04u, vtx[vi][1]);
+            redux_wr_f32(dst + 0x08u, 0.0f);
+            wr32(dst + 0x0cu, 0xffffffffu);
+            redux_wr_f32(dst + 0x10u, vtx[vi][4]);
+            redux_wr_f32(dst + 0x14u, vtx[vi][5]);
+        }
+
+        redux_com_call(c, fx, 0x104u, 0, NULL); /* CommitChanges */
+        uint32_t pass_args[1] = {0u};
+        redux_com_call(c, fx, 0x100u, 1, pass_args); /* BeginPass(0) */
+        uint32_t dp_args[4] = {5u, 2u, verts_addr, 0x18u};
+        redux_com_call(c, dev, 0x14cu, 4, dp_args); /* DrawPrimitiveUP(TRIANGLESTRIP, 2, ...) */
+        redux_com_call(c, fx, 0x108u, 0, NULL); /* EndPass */
+    }
+
+    uint32_t rs1[2] = {0x0eu, 1u};
+    redux_com_call(c, dev, 0xe4u, 2, rs1); /* ZWRITEENABLE = 1 */
+    uint32_t rs2[2] = {0x07u, 1u};
+    redux_com_call(c, dev, 0xe4u, 2, rs2); /* ZENABLE = 1 */
+    redux_vcall(c, shader, 0x08u, 0, NULL); /* sh->End() */
+    redux_com_call(c, fx, 0x10cu, 0, NULL); /* fx->End() */
+    wr32(REDUX_CURRENT_SHADER_PTR, 0u);
+
+    c->eip = ret;
+    c->r[R_ESP] = esp + 4u;
+}
+
 /* Native CreateShadowMap (0x006c8770, cdecl 0 args) supporting 512..8192 (default 4096^2). */
 void native_006c8770(X86 *c) {
     uint32_t ret = rd32(c->r[R_ESP]);
@@ -900,7 +1170,8 @@ void redux_visuals_apply_startup(void) {
     ensure_redux_default_gfx();
     update_shadow_bias(chosen_shadow_res());
 
-    redux_wr_f32(REFL_VEH_BRIGHTNESS, cfg->refl_vehicle_brightness);
+    redux_wr_f32(SLOT_VEH_REFL_BRIGHT_HALF, cfg->refl_vehicle_brightness * 0.5f);
+    redux_wr_f32(SLOT_VEH_REFL_BRIGHT_FULL, cfg->refl_vehicle_brightness);
     int fe_on = redux_flag_enabled(REDUX_FLAG_FE_SHADOWS,
                                    cfg->fe_render_world_shadows || cfg->fe_render_car_shadows);
 
