@@ -37,4 +37,12 @@ if [[ "$HAS_WIN_FLAG" -eq 0 ]]; then
     esac
 fi
 
+# SDL3 falls back from Wayland to XWayland on compositors without fifo-v1
+# (like niri), where xwayland-satellite can drop startup fullscreen requests.
+# The Vulkan presenter uses mailbox, so native Wayland works directly.
+if [[ -z "${SDL_VIDEO_DRIVER:-}" && -z "${SDL_VIDEODRIVER:-}" ]] && \
+   [[ -n "${WAYLAND_DISPLAY:-}" || "${XDG_SESSION_TYPE:-}" == "wayland" ]]; then
+    export SDL_VIDEO_DRIVER=wayland
+fi
+
 exec "$BIN" --exe "$EXE_PATH" "${WIN_ARGS[@]}" "$@"
