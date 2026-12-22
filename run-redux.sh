@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$SCRIPT_DIR/build/package/SpeedRecomp/SpeedRecomp"
-NFSMW_DIR="${NFSMW_DIR:-/mnt/Dados-SSD/Games/NFSMW-Redux}"
+NFSMW_DIR="${NFSMW_DIR:-$SCRIPT_DIR/original/retail}"
 EXE_PATH="${NFSMW_EXE:-$NFSMW_DIR/speed.exe.bak}"
 NFSMW_WINDOW_MODE="${NFSMW_WINDOW_MODE:-fullscreen}"
 
