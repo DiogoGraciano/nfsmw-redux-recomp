@@ -132,6 +132,43 @@ see the section below once a run has been recorded.
 
 Recorded runs of the pipeline against this executable, newest first.
 
+#### 2026-12-23: Full polish & performance pass (Vulkan cache/sub-allocator/pipelining, async HD DDS, 3D audio, controls/overlay, icall profile)
+
+- **Stability & test fixes (`kit/`)**:
+  - `host/gpu/vulkan/vulkan_swapchain.cpp`: resize hidden SDL windows (`SDL_WINDOW_HIDDEN`) via `SDL_SetWindowSize` + `SDL_SyncWindow` + `SDL_PumpEvents` before `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` (`gpu_vulkan_tests`: `71/72` -> `72/72`).
+  - `mods/CMakeLists.txt` & `runtime/CMakeLists.txt`: linked `recomp_dx`, `recomp_miniz`, and `pop_link_video` into `hardening_tests` and `recomp_miniz` into `profile_tests`.
+  - `dx/d3d9.cpp`, `dx/tests/guest_abi.h`, `dx/tests/d3d9_device_tests.cpp`: added `pre_*` synchronous validators (`SetFVF`, `SetVertexShader`, `SetPixelShader`, `SetStreamSourceFreq`, `DrawPrimitive`, `DrawPrimitiveUP`), `imports_cs_drain()` in `call_method()`, and `imports_cs_shutdown()` at exit (`d3d9_device_tests`: `1658/1658` under both `RECOMP_CS=1` and `RECOMP_CS=0`).
+  - `host/smoke_main.cpp`: added `host_present_set_device(nullptr)` at teardown and `host_d9_set_keep_presented(1)` at startup.
+- **Vulkan & D3D9 performance (`kit/`)**:
+  - `host/gpu/vulkan/d3d9_vulkan.cpp`: added persistent SPIR-V disk cache (`<profile>/d3d9-vk-spirv.cache`, magic `D9VKSPV2`, atomic save every 300 frames and teardown), `d9warm::Pool` 2-thread CPU GLSL->SPIR-V pre-warming (`RECOMP_D3D9_NO_WARM` disables), `VkMemPool` slab sub-allocator separated by `(memoryTypeIndex, is_image)` (32 MiB device-local image slabs, 16 MiB mapped host-visible buffer slabs), conditional `keep_presented` (only when requested or capturing a screenshot), and descriptor-set/blend-constant deduplication.
+  - `host/gpu/d3d9_host.cpp`, `host/present_thread.cpp`, `host/gpu/metal/d3d9_metal.mm`, `host/gpu/webgpu/d3d9_webgpu.cpp`: enabled desktop pipelined `Present` (`frames_ahead = 1`, `RECOMP_D3D9_FRAMES_AHEAD=0..4`) and fixed `host_present_stage_into()` to commit `cb` before clearing `stage_pending` and notifying waiters.
+  - Warm `RECOMP_D3D9_STATS=1` results:
+    - `smoke/title-to-menu.script` (`RECOMP_GPU_VALIDATE=1`): cold run saved `d3d9-vk-spirv.cache` (`274K`, `spirv 0/25 hit=2 miss=24`); warm run hit **`spirv 25/25 hit=26 miss=0`**, `0.00 syncs/frame`, `0.00 ms waiting to present`, `120.0 fps`, `gpu 6.57–7.00 ms/frame`.
+    - `smoke/quick-race.script` (non-validation, warm cache): **`120.0 fps`**, **`game thread 2.39–3.09 ms/frame`** (vs `4.87–5.60 ms/frame` prior baseline), **`0.00 syncs/frame (0.00 ms)`**, **`0.00 ms waiting to present (1 frames ahead)`**, `gpu 5.79–6.08 ms/frame`, **`spirv 42/42 hit=75 miss=0`**.
+- **Async HD textures & NGG constant caching (`native/redux_textures.c`)**:
+  - Added auto-discovery under `NEXTGENGRAPHICS/TexturePacks/*/TexturePackInfo.json` (prefers `RECOMP_TEXTURE_PACK`, then `Retouch Graphics v9`, then first valid pack).
+  - Split `decode_dds_to_mips()` onto 2 pthread workers (`HD_QUEUE_CAP=2048`, guest-thread `hd_drain_completed(dev, 4u)` inside `0x006d6cf0`, `RECOMP_HD_TEX_SYNC=1` fallback), deduplicating identical paths (`100` HD DDS streamed in `quick-race`/`pad-race`/`challenge-pursuit`, `failed=0`).
+  - Cached static shader constants and last-sent dynamic values per `NggShaderCache` slot while keeping `COLORWRITEMODE = 7` refreshed per frame.
+- **Visuals & settings (`game.toml`, `native/redux_visuals.c`, `mods/core/nfsmw/`, `kit/`)**:
+  - Exposed `filtering` in `[settings] rows` (`display_settings.cpp` + `settings_tests.cpp`).
+  - Added 9-tap PCF `shadow_softness` across MSL/GLSL/WGSL (`d3d9_shadergen.cpp`, `d3d9_msl.h`, `host_d9`), live shadow-map RT recreation when `chosen_shadow_res()` changes (`redux_visuals.c`), 8x MSAA support (`d3d9.cpp`, `d3d9_vulkan.cpp`), and raised the `screen_shape()` cap to `4320p` (`mods/core/nfsmw/nfsmw.c`).
+- **Controls, F10 overlay & screenshots (`kit/`, `native/`, `mods/core/nfsmw/`)**:
+  - Continuous radial deadzone rescaling + `steering_curve` (`vpad.cpp`, `controls_tests.cpp`), auto Xbox/PlayStation controller detection & icon mode (`gamepad_sdl.cpp`, `redux_gamepad.c`, `redux_fixes.c`), DualSense/DS4 lightbar LED (`redux_extra_options.c`), Photo Mode HUD toggle (`F9`/`H`) and gamepad combos (`L3+R3`, `Select`, `L1+D-pad`, `L1+Select`).
+  - F10 overlay viewport scrolling, `(cursor+1)/total` + arrows, `step`/`values`/`labels` TOML metadata, `PageUp`/`PageDown`, `Shift` 5× step, translucent panel background (`page_overlay.cpp`), and gamepad overlay navigation (`Select+Start` toggle, `L1/R1` 5× step via `SDL_KMOD_LSHIFT`).
+  - `F12` / `L1+Select` RGB24 -> PNG screenshot capture via vendored `miniz` (`kit/host/screenshot.{h,cpp}`, `kit/host/sdl/main.cpp`).
+- **Audio (`kit/host/audio/mixer.cpp`, `kit/dx/dsound.cpp`, `kit/dx/com.h`, `kit/dx/tests/dx_tests.cpp`)**:
+  - Implemented DirectSound 3D spatialization (distance rolloff, left-handed `right = top × front` stereo pan, Doppler shift clamped `[0.5, 2.0]`, `DS3DMODE_NORMAL/HEADRELATIVE/DISABLE`, `DS3D_DEFERRED` + `CommitDeferredSettings`, corrected 64-byte `DS3DBUFFER` layout in `B3D_GetAllParameters`) and added `test_dsound_3d_audio` (also updated `dx_tests.cpp:6451` to pass `DS3D_IMMEDIATE`).
+  - Replaced hard clipper with a soft-knee limiter (`0.85` knee + `tanh`, keeping `>1.0` overshoot counters) and added `host_audio_set_muted()` mute-on-unfocus preserving DirectSound play cursors.
+- **4K `ealogo_english_ntsc.vp6` root cause**:
+  - Scanned all 32 `.vp6` files in `original/retail/MOVIES/` with `ffprobe`/`ffmpeg`: **31/32** are `2560x1440` with matching `MVhd`/`MV0K` dimensions and decode cleanly. Only `ealogo_english_ntsc.vp6` (`MVhd=3840x2160`) has an encoder-corrupted `MV0K` header (`rows=2160, cols=3584, disp=2656x3584`; `b[4..7]=87 e0 a6 e0`) and fails inside FFmpeg itself (`End of AC stream reached in vp6_parse_coeff`). `recomp_vp6_copy_padded_yuv` clears to studio black on failure; no `vp6.cpp` codec hack was applied.
+- **Redux `icall-profile.txt` re-record**:
+  - Recorded `smoke/quick-race.script` (`5,786` pairs) and `smoke/challenge-pursuit.script` (`6,600` pairs) with `icall_profile_record = true`, merged into `icall-profile.txt` (`5,468 -> 8,058` pairs, `3,335 -> 4,768` sites; `+2,590` new pairs, `+1,433` new sites), then removed `icall_profile_record` and rebuilt cleanly (`36,384/36,391` functions, `41,905` entry points, `505/506` jump tables, `0` recovery errors, packaged `build/package/SpeedRecomp`).
+- **Verification**:
+  - `pytest -q tests`: `11 passed in 0.05s` (both before and after `icall-profile.txt` merge).
+  - `tools/test.py`: `693 passed, 3 skipped in 31.22s`.
+  - Native suites: `gpu_vulkan_tests` `72/72`, `d3d9_device_tests` `1658/1658` (`RECOMP_CS=1` & `RECOMP_CS=0`), `d3d9_raster_tests` `271/271`, `d3d9_warm_tests` `53/53`, `dx_tests` `142221/142221` (`DirectSound ok`, `DirectSound 3D audio ok`), `pad_tests`/`controls_tests`/`keypad_tests` passed, `hardening_tests` exit `0`, `layout_tests` `45/45`, `profile_tests` (disabled & enabled) passed, `host_tests --d3d9-gpu` `243/243`, full `host_tests` `clipper ok` (`12` failures solely from missing `GeneralUser-GS.sf2` soundfont), and `ctest` passed `hardening_release_tests`, `platform_tests`, `runtime_pulse_tests`, `runtime_mm_timer_tests`, `gdi_model_tests`, `gdi_draw_tests`, `host_api_header_check`, `host_boundary_check`, `shader_drift_check`, `compositor_tests`, `input_touch_tests`, `launcher_tests`, `ui_layer_tests` (`mods_tests` is Populous/Darwin fixture-only).
+  - 5-script Vulkan validation sweep (`RECOMP_GPU_VALIDATE=1`, 6 runs, isolated profiles): `title-to-menu` cold (`RC=0`, `VUID=0`, `4802` frames), `title-to-menu` warm (`RC=0`, `VUID=0`, `4813` frames, `spirv 25/25 hit=26 miss=0`), `quick-race` (`RC=0`, `VUID=0`, `13638` frames, `presented 0.997`, `faults=0`), `pad-race` (`RC=0`, `VUID=0`, `8514` frames, `presented 0.995`, `faults=0`), `career-garage` (`RC=0`, `VUID=0`, `12590` frames, `presented 0.918`, `faults=0`), `challenge-pursuit` (`RC=0`, `VUID=0`, `14722` frames, `presented 0.992`, `faults=0`), plus post-icall `quick-race` (`POST_QR_RC=0`, `VUID=0`, `12177` frames, `presented 0.992`, `faults=0`, `spirv 42/42 hit=89 miss=0`).
+
 #### 2026-12-21: Front car headlights fix & scenery-destruction FPS optimization
 
 - **Front car headlights (`game.toml`, `native/redux_unlimiter.c`, `native/overrides.h`, `native/redux_extra_options.c`)**:

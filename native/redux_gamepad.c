@@ -187,7 +187,12 @@ static const char *binding_label(uint32_t type, uint32_t index) {
         {"Right Stick Up", "Right Stick Down"},
     };
 
-    const int ps = (rd32(SLOT_GAMEPAD_ICONS) == 2u);
+    uint32_t icon_cfg = rd32(SLOT_GAMEPAD_ICONS);
+    int ps = 0;
+    if (icon_cfg == 0u)
+        ps = (host_pad_controller_kind() == 2);
+    else
+        ps = (icon_cfg == 2u);
     const char *const *buttons = ps ? kPsButtons : kXboxButtons;
     const char *lt = ps ? "L2" : "LT";
     const char *rt = ps ? "R2" : "RT";

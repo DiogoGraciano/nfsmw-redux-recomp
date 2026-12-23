@@ -97,6 +97,8 @@ static int s_last_reload_key = 0;
 static int s_vt_hotkey_override = -1;
 static uint32_t s_last_bb_w = 0, s_last_bb_h = 0;
 static int s_last_hd_refl = -1;
+static uint32_t s_active_shadow_res = 0;
+static int s_last_shadow_softness = -1;
 static uint32_t s_last_ps_ptr = 0;
 static uint32_t s_mirror_vt_tex = 0, s_mirror_vt_surf = 0;
 static uint32_t s_mirror_vt_w = 0, s_mirror_vt_h = 0;
@@ -1131,6 +1133,7 @@ void native_006c8770(X86 *c) {
     }
 
     static uint32_t s_logged_res = 0;
+    s_active_shadow_res = res;
     if (s_logged_res != res) {
         s_logged_res = res;
         fprintf(stderr, "[redux] CreateShadowMap: %ux%u (depth mode=%u fmt=0x%x)\n", res, res, mode,
@@ -1140,6 +1143,79 @@ void native_006c8770(X86 *c) {
     c->r[R_EAX] = 0u;
     c->eip = ret;
     c->r[R_ESP] += 4u;
+}
+
+static float softness_radius(uint32_t mode) {
+    switch (mode) {
+    case 0u:
+        return 0.0f;
+    case 2u:
+        return 1.6f;
+    case 3u:
+        return 2.5f;
+    default:
+        return 0.85f;
+    }
+}
+
+static void sync_shadow_softness(void) {
+    uint32_t flags = rd32(SLOT_REDUX_FLAGS);
+    int mode = (flags & REDUX_FLAG_MOD_OVERRIDE) ? (int)rd32(SLOT_SHADOW_SOFTNESS) : 1;
+    if (mode < 0 || mode > 3)
+        mode = 1;
+    if (mode != s_last_shadow_softness) {
+        s_last_shadow_softness = mode;
+        host_d9_set_shadow_softness(softness_radius((uint32_t)mode));
+    }
+}
+
+static void recreate_shadow_map_live(X86 *c, uint32_t new_res) {
+    uint32_t dev = rd32(REDUX_D3D_DEVICE_PTR);
+    if (!dev || dev >= GUEST_SIZE)
+        return;
+    uint32_t old_cs = rd32(SHADOW_COLOR_SURF_PTR);
+    uint32_t old_ds = rd32(SHADOW_DEPTH_SURF_PTR);
+    uint32_t old_ct = rd32(SHADOW_COLOR_TEX_PTR);
+    uint32_t old_dt = rd32(SHADOW_DEPTH_TEX_PTR);
+    if (!old_ct)
+        return;
+    wr32(SHADOW_COLOR_SURF_PTR, 0u);
+    wr32(SHADOW_DEPTH_SURF_PTR, 0u);
+    wr32(SHADOW_COLOR_TEX_PTR, 0u);
+    wr32(SHADOW_DEPTH_TEX_PTR, 0u);
+    if (old_cs)
+        com_release(c, old_cs);
+    if (old_ds)
+        com_release(c, old_ds);
+    if (old_ct)
+        com_release(c, old_ct);
+    if (old_dt)
+        com_release(c, old_dt);
+
+    uint32_t hr = dev_create_texture(c, dev, new_res, new_res, 1u, 1u, D3DFMT_A8R8G8B8, 0u,
+                                     SHADOW_COLOR_TEX_PTR);
+    if ((int32_t)hr < 0) {
+        fprintf(stderr, "[redux] Recreate shadow map color RT %ux%u failed (0x%08x)\n", new_res,
+                new_res, hr);
+        return;
+    }
+    uint32_t mode = rd32(SHADOW_DEPTH_MODE);
+    uint32_t dfmt = (mode == 2u) ? D3DFMT_DF16 : D3DFMT_D24S8;
+    hr = dev_create_texture(c, dev, new_res, new_res, 1u, 2u, dfmt, 0u, SHADOW_DEPTH_TEX_PTR);
+    if ((int32_t)hr < 0) {
+        fprintf(stderr, "[redux] Recreate shadow map depth RT %ux%u failed (0x%08x)\n", new_res,
+                new_res, hr);
+        return;
+    }
+    uint32_t col_tex = rd32(SHADOW_COLOR_TEX_PTR);
+    uint32_t dep_tex = rd32(SHADOW_DEPTH_TEX_PTR);
+    if (col_tex && dep_tex) {
+        tex_get_surface_level0(c, col_tex, SHADOW_COLOR_SURF_PTR);
+        tex_get_surface_level0(c, dep_tex, SHADOW_DEPTH_SURF_PTR);
+    }
+    update_shadow_bias(new_res);
+    s_active_shadow_res = new_res;
+    fprintf(stderr, "[redux] Recreated shadow map live: %ux%u\n", new_res, new_res);
 }
 
 void redux_visuals_apply_startup(void) {
@@ -1170,6 +1246,7 @@ void redux_visuals_apply_startup(void) {
      * and full Redux world LOD / anisotropic filtering are active on defaults. */
     ensure_redux_default_gfx();
     update_shadow_bias(chosen_shadow_res());
+    sync_shadow_softness();
 
     redux_wr_f32(SLOT_VEH_REFL_BRIGHT_HALF, cfg->refl_vehicle_brightness * 0.5f);
     redux_wr_f32(SLOT_VEH_REFL_BRIGHT_FULL, cfg->refl_vehicle_brightness);
@@ -1250,6 +1327,13 @@ void redux_visuals_frame_tick(X86 *c) {
 
     if (cfg->gfx_override_other)
         redux_wr_f32(GFX_UNDERCAR_SHADOW, cfg->gfx_undercar_shadow_darkness);
+
+    sync_shadow_softness();
+    if (s_active_shadow_res != 0u) {
+        uint32_t want_res = chosen_shadow_res();
+        if (want_res != s_active_shadow_res)
+            recreate_shadow_map_live(c, want_res);
+    }
 
     /* Dynamic HD reflection dimensions when resolution or toggle changes. */
     int hd_on = redux_flag_enabled(REDUX_FLAG_HD_REFLECTIONS, cfg->refl_hd);

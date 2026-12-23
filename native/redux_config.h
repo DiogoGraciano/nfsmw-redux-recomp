@@ -46,6 +46,11 @@
 #define SLOT_MAX_RIM_CAT            0x00a1eee8u /* u32: 0x702 + rim_brand_count (default 0x720) */
 #define SLOT_RACER_NAME_COUNT       0x00a1eeecu /* u32: dynamic RACERNAME_%03d count (default 0x96) */
 #define SLOT_TMP_STR_NUMBERS        0x00a1eef0u /* 16-byte "Numbers.fng\0" scratch */
+/* Free padding 0x00a1eb80..0x00a1ebfc (between STREAM_RING_TAIL and STREAM_RING). */
+#define SLOT_SHADOW_SOFTNESS        0x00a1eb80u /* u32: 0=off, 1=soft, 2=medium, 3=ultra */
+#define SLOT_STEERING_CURVE         0x00a1eb84u /* u32: stick response curve % (50..250) */
+#define SLOT_HIDE_HUD               0x00a1eb88u /* u32: 1 hides racing HUD (photo mode) */
+#define SLOT_MUTE_UNFOCUSED         0x00a1eb8cu /* u32: 1 mutes audio while unfocused */
 
 #define REDUX_EO_FLAG_HEAT_OVERRIDE (1u << 0)
 #define REDUX_EO_FLAG_RUMBLE        (1u << 1)
@@ -79,7 +84,13 @@
 extern const char *recomp_game_dir(void);
 extern int recomp_host_key_down(uint32_t vk);
 extern void host_pad_set_deadzone(float dz);
+extern void host_pad_set_stick_curve(float exp);
 extern void host_pad_set_rumble_enabled(int enabled);
+extern int host_pad_controller_kind(void);
+extern void host_pad_set_led(uint8_t r, uint8_t g, uint8_t b);
+extern void host_d9_set_shadow_softness(float radius);
+extern void host_request_screenshot(void);
+extern void host_audio_set_mute_on_unfocus(int enabled);
 extern uint32_t d3d9_create_host_texture_2d(uint32_t dev_guest_ptr, uint32_t width,
                                             uint32_t height, uint32_t levels, uint32_t d3dfmt,
                                             const uint8_t *const *mip_bytes,

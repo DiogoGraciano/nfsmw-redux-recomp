@@ -165,6 +165,12 @@ void native_00662b30(X86 *c) {
     uint32_t flags = rd32(SLOT_REDUX_FLAGS);
     int icons = (flags & REDUX_FLAG_MOD_OVERRIDE) ? (int)rd32(SLOT_GAMEPAD_ICONS)
                                                   : cfg->wsf_improve_gamepad;
+    if (icons == 0) {
+        int kind = host_pad_controller_kind();
+        icons = (kind == 2) ? 2 : 1;
+    } else if (icons == 3) {
+        icons = 0; /* explicitly off */
+    }
     const char *tpk = NULL;
     if (icons == 1) {
         tpk = redux_host_file_exists("scripts\\buttons-xbox.tpk") ? "scripts\\buttons-xbox.tpk"

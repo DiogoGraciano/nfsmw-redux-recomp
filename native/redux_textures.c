@@ -5,6 +5,8 @@
 #include "redux_config.h"
 #include "third_party/miniz/miniz.h"
 
+#include <dirent.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +41,7 @@ typedef struct {
     uint32_t hash;
     char *path;
     uint32_t guest_tex;
-    int8_t state; /* 0 = unloaded, 1 = uploaded, -1 = failed */
+    int8_t state; /* 0 = unloaded, 1 = uploaded, 2 = queued, -1 = failed */
     uint8_t used;
 } TexMapEntry;
 
@@ -168,33 +170,21 @@ static const char *json_find_str(const char *p, const char *end, const char *key
     return NULL;
 }
 
-void redux_textures_init(void) {
-    if (g_tex_map_ready)
-        return;
-    g_tex_map_ready = 1;
-
-    const char *base = recomp_game_dir();
-    if (!base || !base[0])
-        return;
-
-    char pack_dir[1024], json_path[1152];
-    if (!redux_path_join(pack_dir, sizeof pack_dir, base,
-                         "NEXTGENGRAPHICS/TexturePacks/Retouch Graphics v9") ||
-        !redux_path_join(json_path, sizeof json_path, pack_dir, "TexturePackInfo.json"))
-        return;
-
+static int try_load_pack_json(const char *pack_dir) {
+    char json_path[1152];
+    if (!redux_path_join(json_path, sizeof json_path, pack_dir, "TexturePackInfo.json"))
+        return 0;
     size_t len = 0;
     uint8_t *raw = read_whole_file(json_path, &len);
-    if (!raw) {
-        fprintf(stderr, "[redux] RetouchGraphics: %s not found\n", json_path);
-        return;
-    }
+    if (!raw)
+        return 0;
     const char *text = (const char *)raw;
     const char *end = text + len;
 
     char root_dir[128] = "Textures";
     json_find_str(text, end, "rootDirectory", root_dir, sizeof root_dir);
 
+    unsigned before = g_tex_indexed;
     const char *arr = strstr(text, "\"textureMappings\"");
     if (arr) {
         const char *p = arr;
@@ -215,8 +205,52 @@ void redux_textures_init(void) {
         }
     }
     free(raw);
-    fprintf(stderr, "[redux] RetouchGraphics: indexed %u entries from TexturePackInfo.json\n",
-            g_tex_indexed);
+    fprintf(stderr, "[redux] TexturePack: indexed %u entries from %s\n", g_tex_indexed - before,
+            json_path);
+    return 1;
+}
+
+void redux_textures_init(void) {
+    if (g_tex_map_ready)
+        return;
+    g_tex_map_ready = 1;
+
+    const char *base = recomp_game_dir();
+    if (!base || !base[0])
+        return;
+
+    const char *env_pack = getenv("RECOMP_TEXTURE_PACK");
+    char pack_dir[1024];
+    if (env_pack && env_pack[0] && !strstr(env_pack, "..")) {
+        char rel[512];
+        snprintf(rel, sizeof rel, "NEXTGENGRAPHICS/TexturePacks/%s", env_pack);
+        if (redux_path_join(pack_dir, sizeof pack_dir, base, rel) && try_load_pack_json(pack_dir))
+            return;
+    }
+
+    if (redux_path_join(pack_dir, sizeof pack_dir, base,
+                        "NEXTGENGRAPHICS/TexturePacks/Retouch Graphics v9") &&
+        try_load_pack_json(pack_dir))
+        return;
+
+    /* Auto-discover any texture pack under NEXTGENGRAPHICS/TexturePacks/<pack>/ */
+    char root[1024];
+    if (!redux_path_join(root, sizeof root, base, "NEXTGENGRAPHICS/TexturePacks"))
+        return;
+    DIR *dp = opendir(root);
+    if (!dp) {
+        fprintf(stderr, "[redux] RetouchGraphics: %s not found\n", root);
+        return;
+    }
+    struct dirent *de;
+    while ((de = readdir(dp)) != NULL) {
+        if (de->d_name[0] == '.')
+            continue;
+        if (redux_path_join(pack_dir, sizeof pack_dir, root, de->d_name) &&
+            try_load_pack_json(pack_dir))
+            break;
+    }
+    closedir(dp);
 }
 
 /* ---- Pure-C DDS loader + DXT1/3/5 mipmap generator ---------------------- */
@@ -376,16 +410,40 @@ static uint8_t *downsample_bgra_2x2(const uint8_t *src, uint32_t sw, uint32_t sh
     return dst;
 }
 
-static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
+typedef struct {
+    uint32_t hash;
+    uint32_t width;
+    uint32_t height;
+    uint32_t levels;
+    uint32_t d3dfmt;
+    int did_mipgen;
+    uint8_t *owner; /* original file buffer when mip pointers alias it */
+    uint8_t *mip_owned[16];
+    const uint8_t *mip_ptrs[16];
+    uint32_t mip_pitches[16];
+    uint32_t mip_sizes[16];
+} HdDecodedTex;
+
+static void hd_decoded_free(HdDecodedTex *t) {
+    if (!t)
+        return;
+    for (uint32_t i = 0; i < 16u; ++i)
+        free(t->mip_owned[i]);
+    free(t->owner);
+    memset(t, 0, sizeof *t);
+}
+
+static int decode_dds_to_mips(const char *path, HdDecodedTex *out) {
+    memset(out, 0, sizeof *out);
     size_t len = 0;
     uint8_t *data = read_whole_file(path, &len);
     if (!data || len < 128u) {
         free(data);
-        return 0u;
+        return 0;
     }
     if (read_le32(data) != 0x20534444u || read_le32(data + 4u) != 124u) {
         free(data);
-        return 0u;
+        return 0;
     }
 
     uint32_t height = read_le32(data + 12u);
@@ -395,7 +453,7 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
         mips = 1u;
     if (width == 0u || height == 0u || width > 8192u || height > 8192u) {
         free(data);
-        return 0u;
+        return 0;
     }
 
     uint32_t pf_flags = read_le32(data + 80u);
@@ -424,7 +482,7 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
         } else if (fourcc == 0x30315844u) { /* DX10 extended header */
             if (len < 148u) {
                 free(data);
-                return 0u;
+                return 0;
             }
             uint32_t dxgi = read_le32(data + 128u);
             offset = 148u;
@@ -444,11 +502,11 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
                 need_rb_swap = 1;
             } else {
                 free(data);
-                return 0u;
+                return 0;
             }
         } else {
             free(data);
-            return 0u;
+            return 0;
         }
     } else if ((pf_flags & 0x40u) && rgb_bits == 32u) { /* DDPF_RGB 32-bit */
         d3dfmt = D3DFMT_A8R8G8B8;
@@ -463,18 +521,13 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
             need_rb_swap = 1;
     } else {
         free(data);
-        return 0u;
+        return 0;
     }
 
     if (mips > 16u)
         mips = 16u;
 
-    const uint8_t *mip_ptrs[16] = {0};
-    uint32_t mip_pitches[16] = {0};
-    uint32_t mip_sizes[16] = {0};
-    uint8_t *conv_bufs[16] = {0};
     uint32_t actual_mips = 0u;
-
     uint32_t w = width, h = height;
     for (uint32_t l = 0; l < mips; ++l) {
         uint32_t pitch = 0u, sz = 0u;
@@ -520,14 +573,14 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
                     dst[i * 4u + 3u] = 255u;
                 }
             }
-            conv_bufs[l] = dst;
-            mip_ptrs[l] = dst;
-            mip_pitches[l] = dst_pitch;
-            mip_sizes[l] = dst_sz;
+            out->mip_owned[l] = dst;
+            out->mip_ptrs[l] = dst;
+            out->mip_pitches[l] = dst_pitch;
+            out->mip_sizes[l] = dst_sz;
         } else {
-            mip_ptrs[l] = data + offset;
-            mip_pitches[l] = pitch;
-            mip_sizes[l] = sz;
+            out->mip_ptrs[l] = data + offset;
+            out->mip_pitches[l] = pitch;
+            out->mip_sizes[l] = sz;
         }
         offset += sz;
         ++actual_mips;
@@ -537,63 +590,86 @@ static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
         h = h > 1u ? (h >> 1) : 1u;
     }
 
-    uint32_t tex = 0u;
+    if (actual_mips == 0u) {
+        hd_decoded_free(out);
+        free(data);
+        return 0;
+    }
+
     if (actual_mips == 1u && (width > 1u || height > 1u)) {
         /* Windows D3DX auto-generates mipmaps for single-mip DDS files (146 of
          * 674 Retouch Graphics v9 files). Decode/copy mip 0 to BGRA8 and build
          * an alpha-weighted pyramid so walls/fences never alias or darken. */
-        uint8_t *gen_bufs[16] = {0};
-        const uint8_t *gen_ptrs[16] = {0};
-        uint32_t gen_pitches[16] = {0};
-        uint32_t gen_sizes[16] = {0};
         uint8_t *mip0 = NULL;
         if (block_bytes) {
-            mip0 = decode_dxt_to_bgra(mip_ptrs[0], width, height, d3dfmt);
+            mip0 = decode_dxt_to_bgra(out->mip_ptrs[0], width, height, d3dfmt);
         } else {
             uint32_t sz0 = width * height * 4u;
             mip0 = (uint8_t *)malloc(sz0);
             if (mip0)
-                memcpy(mip0, mip_ptrs[0], sz0);
+                memcpy(mip0, out->mip_ptrs[0], sz0);
         }
         if (mip0) {
-            gen_bufs[0] = mip0;
-            gen_ptrs[0] = mip0;
-            gen_pitches[0] = width * 4u;
-            gen_sizes[0] = width * height * 4u;
+            for (uint32_t l = 0; l < 16u; ++l) {
+                free(out->mip_owned[l]);
+                out->mip_owned[l] = NULL;
+                out->mip_ptrs[l] = NULL;
+                out->mip_pitches[l] = 0u;
+                out->mip_sizes[l] = 0u;
+            }
+            free(data);
+            out->owner = NULL;
+            out->mip_owned[0] = mip0;
+            out->mip_ptrs[0] = mip0;
+            out->mip_pitches[0] = width * 4u;
+            out->mip_sizes[0] = width * height * 4u;
             uint32_t gen_mips = 1u;
             uint32_t pw = width, ph = height;
             while ((pw > 1u || ph > 1u) && gen_mips < 16u) {
                 uint32_t nw = pw > 1u ? (pw >> 1) : 1u;
                 uint32_t nh = ph > 1u ? (ph >> 1) : 1u;
-                uint8_t *next = downsample_bgra_2x2(gen_bufs[gen_mips - 1u], pw, ph, nw, nh);
+                uint8_t *next = downsample_bgra_2x2(out->mip_owned[gen_mips - 1u], pw, ph, nw, nh);
                 if (!next)
                     break;
-                gen_bufs[gen_mips] = next;
-                gen_ptrs[gen_mips] = next;
-                gen_pitches[gen_mips] = nw * 4u;
-                gen_sizes[gen_mips] = nw * nh * 4u;
+                out->mip_owned[gen_mips] = next;
+                out->mip_ptrs[gen_mips] = next;
+                out->mip_pitches[gen_mips] = nw * 4u;
+                out->mip_sizes[gen_mips] = nw * nh * 4u;
                 ++gen_mips;
                 pw = nw;
                 ph = nh;
             }
-            tex = d3d9_create_host_texture_2d(dev, width, height, gen_mips, D3DFMT_A8R8G8B8,
-                                              gen_ptrs, gen_pitches, gen_sizes);
-            if (tex)
-                ++g_tex_mipgen;
-            for (uint32_t l = 0; l < 16u; ++l)
-                free(gen_bufs[l]);
-        } else {
-            tex = d3d9_create_host_texture_2d(dev, width, height, actual_mips, d3dfmt, mip_ptrs,
-                                              mip_pitches, mip_sizes);
+            out->width = width;
+            out->height = height;
+            out->levels = gen_mips;
+            out->d3dfmt = D3DFMT_A8R8G8B8;
+            out->did_mipgen = 1;
+            return 1;
         }
-    } else if (actual_mips > 0u) {
-        tex = d3d9_create_host_texture_2d(dev, width, height, actual_mips, d3dfmt, mip_ptrs,
-                                          mip_pitches, mip_sizes);
     }
 
-    for (uint32_t l = 0; l < 16u; ++l)
-        free(conv_bufs[l]);
-    free(data);
+    out->owner = data;
+    out->width = width;
+    out->height = height;
+    out->levels = actual_mips;
+    out->d3dfmt = d3dfmt;
+    return 1;
+}
+
+static uint32_t upload_decoded_tex(uint32_t dev, const HdDecodedTex *d) {
+    uint32_t tex = d3d9_create_host_texture_2d(dev, d->width, d->height, d->levels, d->d3dfmt,
+                                               d->mip_ptrs, d->mip_pitches, d->mip_sizes);
+    if (tex && d->did_mipgen)
+        ++g_tex_mipgen;
+    return tex;
+}
+
+static uint32_t load_dds_to_host(uint32_t dev, const char *path) {
+    HdDecodedTex d;
+    if (!decode_dds_to_mips(path, &d))
+        return 0u;
+    uint32_t tex = upload_decoded_tex(dev, &d);
+    hd_decoded_free(&d);
     return tex;
 }
 
@@ -769,6 +845,182 @@ static uint32_t load_png_to_host(uint32_t dev, const char *path) {
     return tex;
 }
 
+/* ---- Async background HD texture worker pool (pure host C) --------------- */
+
+typedef struct {
+    uint32_t hash;
+    char *path;
+} HdJob;
+
+typedef struct {
+    uint32_t hash;
+    int ok;
+    HdDecodedTex tex;
+} HdDone;
+
+#define HD_QUEUE_CAP 2048u
+
+static pthread_mutex_t g_hd_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_hd_cv = PTHREAD_COND_INITIALIZER;
+static HdJob g_hd_jobs[HD_QUEUE_CAP];
+static uint32_t g_hd_job_head = 0, g_hd_job_tail = 0;
+static HdDone g_hd_done[HD_QUEUE_CAP];
+static uint32_t g_hd_done_head = 0, g_hd_done_tail = 0;
+static pthread_t g_hd_workers[2];
+static int g_hd_started = 0;
+static int g_hd_stopping = 0;
+
+static void *hd_worker_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        HdJob job = {0, NULL};
+        pthread_mutex_lock(&g_hd_mu);
+        while (!g_hd_stopping && g_hd_job_head == g_hd_job_tail)
+            pthread_cond_wait(&g_hd_cv, &g_hd_mu);
+        if (g_hd_stopping) {
+            pthread_mutex_unlock(&g_hd_mu);
+            break;
+        }
+        job = g_hd_jobs[g_hd_job_head];
+        g_hd_jobs[g_hd_job_head].path = NULL;
+        g_hd_job_head = (g_hd_job_head + 1u) % HD_QUEUE_CAP;
+        pthread_mutex_unlock(&g_hd_mu);
+
+        HdDone done;
+        memset(&done, 0, sizeof done);
+        done.hash = job.hash;
+        done.ok = job.path ? decode_dds_to_mips(job.path, &done.tex) : 0;
+        free(job.path);
+
+        pthread_mutex_lock(&g_hd_mu);
+        uint32_t next = (g_hd_done_tail + 1u) % HD_QUEUE_CAP;
+        if (next != g_hd_done_head) {
+            g_hd_done[g_hd_done_tail] = done;
+            g_hd_done_tail = next;
+        } else {
+            hd_decoded_free(&done.tex);
+        }
+        pthread_mutex_unlock(&g_hd_mu);
+    }
+    return NULL;
+}
+
+static void hd_workers_shutdown(void) {
+    pthread_mutex_lock(&g_hd_mu);
+    if (!g_hd_started) {
+        pthread_mutex_unlock(&g_hd_mu);
+        return;
+    }
+    g_hd_stopping = 1;
+    pthread_cond_broadcast(&g_hd_cv);
+    pthread_mutex_unlock(&g_hd_mu);
+    for (int i = 0; i < 2; ++i)
+        pthread_join(g_hd_workers[i], NULL);
+    pthread_mutex_lock(&g_hd_mu);
+    while (g_hd_job_head != g_hd_job_tail) {
+        free(g_hd_jobs[g_hd_job_head].path);
+        g_hd_jobs[g_hd_job_head].path = NULL;
+        g_hd_job_head = (g_hd_job_head + 1u) % HD_QUEUE_CAP;
+    }
+    while (g_hd_done_head != g_hd_done_tail) {
+        hd_decoded_free(&g_hd_done[g_hd_done_head].tex);
+        g_hd_done_head = (g_hd_done_head + 1u) % HD_QUEUE_CAP;
+    }
+    g_hd_started = 0;
+    g_hd_stopping = 0;
+    pthread_mutex_unlock(&g_hd_mu);
+}
+
+static void hd_workers_ensure(void) {
+    pthread_mutex_lock(&g_hd_mu);
+    if (!g_hd_started) {
+        g_hd_stopping = 0;
+        g_hd_started = 1;
+        atexit(hd_workers_shutdown);
+        for (int i = 0; i < 2; ++i)
+            pthread_create(&g_hd_workers[i], NULL, hd_worker_main, NULL);
+    }
+    pthread_mutex_unlock(&g_hd_mu);
+}
+
+static int hd_enqueue_job(uint32_t hash, const char *path) {
+    size_t len = strlen(path);
+    char *copy = (char *)malloc(len + 1u);
+    if (!copy)
+        return 0;
+    memcpy(copy, path, len + 1u);
+    hd_workers_ensure();
+    pthread_mutex_lock(&g_hd_mu);
+    uint32_t next = (g_hd_job_tail + 1u) % HD_QUEUE_CAP;
+    int ok = 0;
+    if (next != g_hd_job_head) {
+        g_hd_jobs[g_hd_job_tail].hash = hash;
+        g_hd_jobs[g_hd_job_tail].path = copy;
+        g_hd_job_tail = next;
+        pthread_cond_signal(&g_hd_cv);
+        ok = 1;
+    }
+    pthread_mutex_unlock(&g_hd_mu);
+    if (!ok)
+        free(copy);
+    return ok;
+}
+
+static void hd_drain_completed(uint32_t dev, unsigned max_per_frame) {
+    if (!dev || dev >= GUEST_SIZE || !g_hd_started)
+        return;
+    for (unsigned n = 0; n < max_per_frame; ++n) {
+        HdDone done;
+        int have = 0;
+        pthread_mutex_lock(&g_hd_mu);
+        if (g_hd_done_head != g_hd_done_tail) {
+            done = g_hd_done[g_hd_done_head];
+            memset(&g_hd_done[g_hd_done_head], 0, sizeof g_hd_done[0]);
+            g_hd_done_head = (g_hd_done_head + 1u) % HD_QUEUE_CAP;
+            have = 1;
+        }
+        pthread_mutex_unlock(&g_hd_mu);
+        if (!have)
+            break;
+
+        TexMapEntry *e = tex_map_find(done.hash);
+        if (e && e->state == 2) {
+            if (done.ok) {
+                uint32_t tex = upload_decoded_tex(dev, &done.tex);
+                if (tex) {
+                    e->guest_tex = tex;
+                    e->state = 1;
+                    ++g_tex_uploaded;
+                    if (g_tex_uploaded == 1u || g_tex_uploaded == 10u || g_tex_uploaded == 25u ||
+                        g_tex_uploaded == 50u || (g_tex_uploaded % 100u) == 0u)
+                        fprintf(stderr,
+                                "[redux] RetouchGraphics: streamed %u HD DDS textures (mipgen=%u "
+                                "failed=%u)\n",
+                                g_tex_uploaded, g_tex_mipgen, g_tex_failed);
+                    for (uint32_t i = 0; i < TEX_MAP_BUCKETS; ++i) {
+                        TexMapEntry *o = &g_tex_map[i];
+                        if (o->used && o != e && o->state != 1 && o->path &&
+                            strcmp(o->path, e->path) == 0) {
+                            o->guest_tex = tex;
+                            o->state = 1;
+                        }
+                    }
+                } else {
+                    e->state = -1;
+                    ++g_tex_failed;
+                }
+            } else {
+                e->state = -1;
+                ++g_tex_failed;
+                if (g_tex_failed <= 5u)
+                    fprintf(stderr, "[redux] RetouchGraphics: failed to load %s (hash=0x%08x)\n",
+                            e->path, done.hash);
+            }
+        }
+        hd_decoded_free(&done.tex);
+    }
+}
+
 static uint32_t get_or_load_hd_tex(uint32_t dev, uint32_t hash) {
     if (!g_tex_map_ready)
         redux_textures_init();
@@ -777,7 +1029,7 @@ static uint32_t get_or_load_hd_tex(uint32_t dev, uint32_t hash) {
         return 0u;
     if (e->state == 1)
         return e->guest_tex;
-    if (e->state < 0)
+    if (e->state < 0 || e->state == 2)
         return 0u;
 
     for (uint32_t i = 0; i < TEX_MAP_BUCKETS; ++i) {
@@ -788,6 +1040,23 @@ static uint32_t get_or_load_hd_tex(uint32_t dev, uint32_t hash) {
             e->state = 1;
             return e->guest_tex;
         }
+    }
+
+    static int sync_mode = -1;
+    if (sync_mode < 0) {
+        const char *env = getenv("RECOMP_HD_TEX_SYNC");
+        sync_mode = (env && env[0] == '1') ? 1 : 0;
+    }
+    if (!sync_mode) {
+        if (hd_enqueue_job(hash, e->path)) {
+            e->state = 2;
+            for (uint32_t i = 0; i < TEX_MAP_BUCKETS; ++i) {
+                TexMapEntry *o = &g_tex_map[i];
+                if (o->used && o->state == 0 && o->path && strcmp(o->path, e->path) == 0)
+                    o->state = 2;
+            }
+        }
+        return 0u;
     }
 
     uint32_t tex = load_dds_to_host(dev, e->path);
@@ -916,6 +1185,19 @@ struct NggShaderCache {
     uint32_t h_wave_norm;
     uint32_t h_2d_noise;
     uint32_t h_2d_noise_alt;
+    int static_bound;
+    int has_fog_tod;
+    float last_surf_refl;
+    float last_fog_val;
+    float last_fog_br_bm[4];
+    float last_fog_inv[4];
+    float last_fog_c1[4];
+    float last_fog_c2[4];
+    float last_fog_c3[4];
+    float last_tex_anim[4];
+    uint32_t last_wave_norm;
+    uint32_t last_2d_noise;
+    uint32_t last_2d_noise_alt;
 };
 
 static struct NggShaderCache s_ngg[REDUX_SHADER_LIST_COUNT];
@@ -1000,6 +1282,7 @@ void native_006d6cf0(X86 *c) {
         if (!g_tex_map_ready)
             redux_textures_init();
         ensure_generic_textures(dev);
+        hd_drain_completed(dev, 4u);
     }
 
     uint32_t tod = rd32(TOD_LIGHTING_PTR);
@@ -1060,33 +1343,71 @@ void native_006d6cf0(X86 *c) {
         if (sc->fx != fx)
             ngg_cache_shader(c, sc, fx);
 
-        redux_fx_set_float(c, fx, sc->h_brightness, 2.0f);
-        redux_fx_set_float(c, fx, sc->h_shadow_bias, 0.1f);
-        redux_fx_set_int(c, fx, sc->h_shadow_on, 1u);
-        redux_fx_set_int(c, fx, sc->h_car_shadow_on, 1u);
-        redux_fx_set_vec4(c, fx, sc->h_car_shadow_col, car_shadow_col);
-        redux_fx_set_float(c, fx, sc->h_sky_fog_pos, 1.0f);
-        redux_fx_set_float(c, fx, sc->h_surf_refl, surf_refl);
-        redux_fx_set_float(c, fx, sc->h_rain, 1.0f);
-        redux_fx_set_float(c, fx, sc->h_metallic, 3.5f);
-        redux_fx_set_vec4(c, fx, sc->h_tex_anim, tex_anim);
+        if (!sc->static_bound) {
+            redux_fx_set_float(c, fx, sc->h_brightness, 2.0f);
+            redux_fx_set_float(c, fx, sc->h_shadow_bias, 0.1f);
+            redux_fx_set_int(c, fx, sc->h_shadow_on, 1u);
+            redux_fx_set_int(c, fx, sc->h_car_shadow_on, 1u);
+            redux_fx_set_vec4(c, fx, sc->h_car_shadow_col, car_shadow_col);
+            redux_fx_set_float(c, fx, sc->h_sky_fog_pos, 1.0f);
+            redux_fx_set_float(c, fx, sc->h_rain, 1.0f);
+            redux_fx_set_float(c, fx, sc->h_metallic, 3.5f);
+            sc->static_bound = 1;
+        }
+        /* Keep COLORWRITEMODE refreshed each frame so shadow/mirror passes cannot drift. */
         redux_fx_set_int(c, fx, sc->h_cw_mode, 7u);
 
-        if (tod != 0u && tod < GUEST_SIZE) {
-            redux_fx_set_vec4(c, fx, sc->h_fog_br_bm, br_plus_bm);
-            redux_fx_set_vec4(c, fx, sc->h_fog_inv, inv_brbm);
-            redux_fx_set_float(c, fx, sc->h_fog_val, fog_val);
+        if (sc->last_surf_refl != surf_refl) {
+            redux_fx_set_float(c, fx, sc->h_surf_refl, surf_refl);
+            sc->last_surf_refl = surf_refl;
         }
-        redux_fx_set_vec4(c, fx, sc->h_fog_c1, fog_c1);
-        redux_fx_set_vec4(c, fx, sc->h_fog_c2, fog_c2);
-        redux_fx_set_vec4(c, fx, sc->h_fog_c3, fog_c3);
+        if (memcmp(sc->last_tex_anim, tex_anim, sizeof tex_anim) != 0) {
+            redux_fx_set_vec4(c, fx, sc->h_tex_anim, tex_anim);
+            memcpy(sc->last_tex_anim, tex_anim, sizeof tex_anim);
+        }
 
-        if (g_generic_wave_norm && sc->h_wave_norm)
+        if (tod != 0u && tod < GUEST_SIZE) {
+            if (!sc->has_fog_tod ||
+                memcmp(sc->last_fog_br_bm, br_plus_bm, sizeof br_plus_bm) != 0) {
+                redux_fx_set_vec4(c, fx, sc->h_fog_br_bm, br_plus_bm);
+                memcpy(sc->last_fog_br_bm, br_plus_bm, sizeof br_plus_bm);
+            }
+            if (!sc->has_fog_tod || memcmp(sc->last_fog_inv, inv_brbm, sizeof inv_brbm) != 0) {
+                redux_fx_set_vec4(c, fx, sc->h_fog_inv, inv_brbm);
+                memcpy(sc->last_fog_inv, inv_brbm, sizeof inv_brbm);
+            }
+            if (!sc->has_fog_tod || sc->last_fog_val != fog_val) {
+                redux_fx_set_float(c, fx, sc->h_fog_val, fog_val);
+                sc->last_fog_val = fog_val;
+            }
+            sc->has_fog_tod = 1;
+        }
+        if (memcmp(sc->last_fog_c1, fog_c1, sizeof fog_c1) != 0) {
+            redux_fx_set_vec4(c, fx, sc->h_fog_c1, fog_c1);
+            memcpy(sc->last_fog_c1, fog_c1, sizeof fog_c1);
+        }
+        if (memcmp(sc->last_fog_c2, fog_c2, sizeof fog_c2) != 0) {
+            redux_fx_set_vec4(c, fx, sc->h_fog_c2, fog_c2);
+            memcpy(sc->last_fog_c2, fog_c2, sizeof fog_c2);
+        }
+        if (memcmp(sc->last_fog_c3, fog_c3, sizeof fog_c3) != 0) {
+            redux_fx_set_vec4(c, fx, sc->h_fog_c3, fog_c3);
+            memcpy(sc->last_fog_c3, fog_c3, sizeof fog_c3);
+        }
+
+        if (g_generic_wave_norm && sc->h_wave_norm && sc->last_wave_norm != g_generic_wave_norm) {
             redux_fx_set_texture(c, fx, sc->h_wave_norm, g_generic_wave_norm);
-        if (g_generic_2d_noise && sc->h_2d_noise)
+            sc->last_wave_norm = g_generic_wave_norm;
+        }
+        if (g_generic_2d_noise && sc->h_2d_noise && sc->last_2d_noise != g_generic_2d_noise) {
             redux_fx_set_texture(c, fx, sc->h_2d_noise, g_generic_2d_noise);
-        if (g_generic_2d_noise && sc->h_2d_noise_alt)
+            sc->last_2d_noise = g_generic_2d_noise;
+        }
+        if (g_generic_2d_noise && sc->h_2d_noise_alt &&
+            sc->last_2d_noise_alt != g_generic_2d_noise) {
             redux_fx_set_texture(c, fx, sc->h_2d_noise_alt, g_generic_2d_noise);
+            sc->last_2d_noise_alt = g_generic_2d_noise;
+        }
 
         if (!logged) {
             if (sc->h_brightness)

@@ -1,6 +1,7 @@
 /* redux_extra_options.c - verified NFSMWExtraOptions globals, heat/car limits,
  * edge-detected hotkeys, and WidescreenFix gamepad deadzone/rumble sync. */
 #include "redux_config.h"
+#include "dx/host_api.h"
 
 #include <stdio.h>
 
@@ -83,7 +84,45 @@ static int s_cop_lights_on = 0;
 static int s_headlights_on = 1;
 static uint32_t s_player_light_iface = 0u;
 static int s_last_deadzone_pct = -1;
+static int s_last_curve_pct = -1;
 static int s_last_rumble_on = -1;
+static int s_last_mute_unfocused = -1;
+static int s_last_hide_hud_key = 0;
+static int s_last_pad_combo_cam = 0;
+static int s_last_pad_combo_vt = 0;
+static int s_last_pad_combo_tod = 0;
+static int s_last_pad_combo_shot = 0;
+static int s_last_pad_combo_hud = 0;
+static uint32_t s_tod_preset_idx = 0;
+static uint32_t s_led_tick = 0;
+static uint32_t s_led_last_rgb = 0xffffffffu;
+
+static void update_pad_led(int in_race) {
+    uint8_t r = 255u, g = 110u, b = 0u; /* soft amber in menus */
+    if (in_race) {
+        if (s_heat_hack_on && s_cur_heat >= 2) {
+            /* Alternating red/blue strobe when elevated heat mode is active. */
+            if (((++s_led_tick) / 15u) & 1u) {
+                r = 255u;
+                g = 0u;
+                b = 0u;
+            } else {
+                r = 0u;
+                g = 32u;
+                b = 255u;
+            }
+        } else {
+            r = 0u;
+            g = 140u;
+            b = 255u; /* cool cyan while racing/roaming */
+        }
+    }
+    uint32_t rgb = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+    if (rgb != s_led_last_rgb) {
+        s_led_last_rgb = rgb;
+        host_pad_set_led(r, g, b);
+    }
+}
 
 static int key_edge(int vk, int *prev) {
     if (vk <= 0 || vk >= 256)
@@ -482,6 +521,12 @@ void redux_extra_options_apply_startup(void) {
     s_last_deadzone_pct = dz_pct;
     host_pad_set_deadzone((float)dz_pct * 0.01f);
 
+    int curve_pct = (flags & REDUX_FLAG_MOD_OVERRIDE) ? (int)rd32(SLOT_STEERING_CURVE) : 100;
+    if (curve_pct < 50 || curve_pct > 250)
+        curve_pct = 100;
+    s_last_curve_pct = curve_pct;
+    host_pad_set_stick_curve((float)curve_pct * 0.01f);
+
     fprintf(stderr,
             "[redux] ExtraOptions applied: Heat=%d..%d CarLimit=%d SB=(%.1f,%.1f,%.1f) "
             "GameSpeed=%.2f Rain=%.2f/%.2f Deadzone=%d%% Rumble=%d UnlockAll=%d\n",
@@ -501,6 +546,16 @@ void redux_extra_options_tick(X86 *c) {
             s_last_deadzone_pct = dz_pct;
             host_pad_set_deadzone((float)dz_pct * 0.01f);
         }
+        int curve_pct = clamp_int((int)rd32(SLOT_STEERING_CURVE), 50, 250);
+        if (curve_pct != s_last_curve_pct) {
+            s_last_curve_pct = curve_pct;
+            host_pad_set_stick_curve((float)curve_pct * 0.01f);
+        }
+        int mute_unf = rd32(SLOT_MUTE_UNFOCUSED) != 0u ? 1 : 0;
+        if (mute_unf != s_last_mute_unfocused) {
+            s_last_mute_unfocused = mute_unf;
+            host_audio_set_mute_on_unfocus(mute_unf);
+        }
     }
 
     /* Live rumble enable sync when toggled in F10 overlay. */
@@ -519,6 +574,73 @@ void redux_extra_options_tick(X86 *c) {
 
     /* Global hotkeys (active in menus and races). */
     int in_race = (rd32(EO_ADDR_GAME_FLOW_STATE) == 6u);
+    update_pad_led(in_race);
+
+    /* Photo mode HUD toggle (F9, or H while FreezeCamera is active). */
+    {
+        int hud_key = recomp_host_key_down(0x78u); /* VK_F9 */
+        if (!hud_key && in_race && rd8(EO_ADDR_FREEZE_CAMERA))
+            hud_key = recomp_host_key_down(0x48u); /* 'H' */
+        if (hud_key && !s_last_hide_hud_key) {
+            uint32_t next = rd32(SLOT_HIDE_HUD) ? 0u : 1u;
+            wr32(SLOT_HIDE_HUD, next);
+            fprintf(stderr, "[redux] PhotoMode HUD=%s\n", next ? "HIDDEN" : "SHOWN");
+        }
+        s_last_hide_hud_key = hud_key;
+    }
+
+    /* Gamepad quick-action combos (edge-triggered via host_pad_state). */
+    {
+        HostPadState pad;
+        memset(&pad, 0, sizeof pad);
+        host_pad_state(&pad);
+        const int l1 = (pad.buttons & (1u << 4)) != 0u;
+        const int l3 = (pad.buttons & (1u << 8)) != 0u;
+        const int r3 = (pad.buttons & (1u << 9)) != 0u;
+        const int sel = (pad.buttons & (1u << 10)) != 0u;
+        const int d_right = (pad.hat & 2u) != 0u;
+        const int d_left = (pad.hat & 8u) != 0u;
+
+        int c_cam = in_race && l3 && r3;
+        if (c_cam && !s_last_pad_combo_cam) {
+            uint8_t next = rd8(EO_ADDR_FREEZE_CAMERA) ? 0u : 1u;
+            wr8(EO_ADDR_FREEZE_CAMERA, next);
+            fprintf(stderr, "[redux] Gamepad: FreezeCamera=%u\n", (unsigned)next);
+        }
+        s_last_pad_combo_cam = c_cam;
+
+        int c_hud = in_race && rd8(EO_ADDR_FREEZE_CAMERA) && sel && !l1;
+        if (c_hud && !s_last_pad_combo_hud) {
+            uint32_t next = rd32(SLOT_HIDE_HUD) ? 0u : 1u;
+            wr32(SLOT_HIDE_HUD, next);
+            fprintf(stderr, "[redux] Gamepad: HUD=%s\n", next ? "HIDDEN" : "SHOWN");
+        }
+        s_last_pad_combo_hud = c_hud;
+
+        int c_vt = l1 && d_right;
+        if (c_vt && !s_last_pad_combo_vt) {
+            uint32_t fl = rd32(SLOT_REDUX_FLAGS);
+            fl ^= REDUX_FLAG_VISUAL_TREATMENT;
+            wr32(SLOT_REDUX_FLAGS, fl);
+            fprintf(stderr, "[redux] Gamepad: VisualTreatment=%s\n",
+                    (fl & REDUX_FLAG_VISUAL_TREATMENT) ? "ON" : "OFF");
+        }
+        s_last_pad_combo_vt = c_vt;
+
+        int c_tod = l1 && d_left;
+        if (c_tod && !s_last_pad_combo_tod) {
+            static const float kTodPresets[5] = {-1.0f, 0.22f, 0.50f, 0.78f, 0.90f};
+            s_tod_preset_idx = (s_tod_preset_idx + 1u) % 5u;
+            redux_wr_f32(SLOT_TIME_OF_DAY, kTodPresets[s_tod_preset_idx]);
+            fprintf(stderr, "[redux] Gamepad: TimeOfDay=%.2f\n", kTodPresets[s_tod_preset_idx]);
+        }
+        s_last_pad_combo_tod = c_tod;
+
+        int c_shot = l1 && sel;
+        if (c_shot && !s_last_pad_combo_shot)
+            host_request_screenshot();
+        s_last_pad_combo_shot = c_shot;
+    }
     if (key_edge(cfg->eo_vk_unlock_all, &s_last_unlock_key)) {
         uint8_t next = rd8(EO_ADDR_UNLOCK_ALL) ? 0u : 1u;
         wr8(EO_ADDR_UNLOCK_ALL, next);

@@ -1157,7 +1157,7 @@ builtin = "none"
 [settings]
 # Renderer settings are supplied by this game's core mod. The shared page
 # also exposes touch layout selection and button remapping on the iPad.
-rows = ["window", "performance_overlay", "controls"]
+rows = ["window", "performance_overlay", "filtering", "controls"]
 
 [controls]
 pad = "native"

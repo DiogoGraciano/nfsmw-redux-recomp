@@ -177,6 +177,10 @@ POP_MOD_DECLARE_ABI();
 #define SLOT_DEADZONE_PCT           0x00a1edbcu
 #define SLOT_MAX_HEAT               0x00a1edc0u
 #define SLOT_EO_FLAGS               0x00a1edccu
+#define SLOT_SHADOW_SOFTNESS        0x00a1eb80u
+#define SLOT_STEERING_CURVE         0x00a1eb84u
+#define SLOT_HIDE_HUD               0x00a1eb88u
+#define SLOT_MUTE_UNFOCUSED         0x00a1eb8cu
 #define REDUX_EO_FLAG_HEAT_OVERRIDE (1u << 0)
 #define REDUX_EO_FLAG_RUMBLE        (1u << 1)
 #define REDUX_EO_FLAG_MOD_OVERRIDE  (1u << 2)
@@ -274,7 +278,7 @@ static void screen_shape(uint32_t *w, uint32_t *h) {
     if (g_api->screen_size && g_api->screen_size(g_api, &screen_w, &screen_h) == POP_OK && screen_w &&
         screen_h) {
         float aspect = (float)screen_w / (float)screen_h;
-        uint32_t rows = screen_h < 1080 ? screen_h : 1080;
+        uint32_t rows = screen_h <= 4320 ? screen_h : 4320;
         *h = rows;
         *w = ((uint32_t)lroundf(rows * aspect) + 1) & ~1u;
         return;
@@ -511,11 +515,11 @@ static void sync_redux_settings(void) {
     int64_t tod = setting("time_of_day", -1);
     put_float(SLOT_TIME_OF_DAY, tod < 0 ? -1.0f : (float)tod * 0.01f);
 
-    int64_t icons = setting("gamepad_icons", 1);
+    int64_t icons = setting("gamepad_icons", 0);
     if (icons < 0)
         icons = 0;
-    if (icons > 2)
-        icons = 2;
+    if (icons > 3)
+        icons = 3;
     g_api->guest_write_u32(g_api, SLOT_GAMEPAD_ICONS, (uint32_t)icons);
 
     int64_t dz = setting("stick_deadzone", 10);
@@ -524,6 +528,22 @@ static void sync_redux_settings(void) {
     if (dz > 50)
         dz = 50;
     g_api->guest_write_u32(g_api, SLOT_DEADZONE_PCT, (uint32_t)dz);
+
+    int64_t sh_soft = setting("shadow_softness", 1);
+    if (sh_soft < 0)
+        sh_soft = 0;
+    if (sh_soft > 3)
+        sh_soft = 3;
+    g_api->guest_write_u32(g_api, SLOT_SHADOW_SOFTNESS, (uint32_t)sh_soft);
+
+    int64_t curve = setting("steering_curve", 100);
+    if (curve < 50)
+        curve = 50;
+    if (curve > 250)
+        curve = 250;
+    g_api->guest_write_u32(g_api, SLOT_STEERING_CURVE, (uint32_t)curve);
+
+    g_api->guest_write_u32(g_api, SLOT_MUTE_UNFOCUSED, setting("mute_unfocused", 1) ? 1u : 0u);
 
     int64_t max_heat = setting("redux_max_heat", 10);
     if (max_heat < 5)
@@ -864,6 +884,10 @@ static void hud_features(const PopModApi *api, pop_cpu_v1 *cpu, PopHookInvocatio
     (void)inv;
     (void)user;
     api->call_original(api, cpu->target, cpu);
+    if (get_u32(SLOT_HIDE_HUD) != 0u) {
+        cpu->eax = cpu->edx = 0;
+        return;
+    }
     if (g_rate <= 60 || self != g_hud || !g_hud_frames)
         return;
     if (!g_hud_on && (cpu->eax || cpu->edx))
