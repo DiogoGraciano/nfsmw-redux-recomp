@@ -110,11 +110,11 @@ void native_007b7dd0(X86 *c);
 #define FN_HUD_NOTIFY           0x00568030u /* thiscall (6 args), ret 0x18 */
 #define FN_IS_IN_BACKROOM       0x00575b00u /* cdecl 0 args */
 #define FN_SET_BACKROOM         0x00575b10u /* cdecl (bool) */
-#define FN_IS_MY_CARS           0x007a56c0u /* cdecl 0 args */
+#define FN_IS_CAREER_MODE       0x007a56c0u /* cdecl 0 args: 1=Career/Debug, 0=MyCars */
 #define FN_FENG_SEND_MSG        0x00516c90u /* thiscall (msg, pkg, 0), ret 0xc */
 #define FN_FENG_SWITCH_PKG      0x00525940u /* thiscall (fng, param, 0, 0), ret 0x10 */
-#define FN_FENG_GET_TOP         0x00516e10u /* cdecl (slot) */
-#define FN_FENG_SHOW_TOP        0x00516e30u /* thiscall 0 args */
+#define FN_GET_GARAGE_MGR       0x00516e10u /* cdecl 0 args -> GarageManager* */
+#define FN_SET_GARAGE_PLATFORM  0x00516e30u /* thiscall (platform_id), ret 4 */
 #define FN_ADD_CAT_OPTION       0x007bb560u /* thiscall (fng, icon, name, cat_id), ret 0x10 */
 #define FN_SET_HDR_HASH         0x00525220u /* cdecl (pkg, obj_hash, str_hash) */
 #define FN_SETUP_PERF           0x007bbfd0u /* thiscall 0 args */
@@ -1031,13 +1031,21 @@ void native_006e9e40(X86 *c) {
 }
 
 /* ---- MyCarsBackroom (5 C hooks; 2 NOPs already in game.toml) -------------- */
+static void set_garage_platform(X86 *c, uint32_t plat_id) {
+    uint32_t gm = redux_call_cdecl(c, FN_GET_GARAGE_MGR, 0, NULL);
+    if (gm > 0x10000u) {
+        uint32_t arg[1] = {plat_id};
+        redux_call_thiscall(c, FN_SET_GARAGE_PLATFORM, gm, 1, arg);
+    }
+}
+
 void native_007a65c0(X86 *c) {
     fn_007a65c0(c);
     if (!redux_config_get()->unl_my_cars_backroom)
         return;
-    if ((redux_call_cdecl(c, FN_IS_IN_BACKROOM, 0, NULL) & 0xffu) == 0u &&
-        (redux_call_cdecl(c, FN_IS_MY_CARS, 0, NULL) & 0xffu) != 0u) {
-        wr32(0x00905ed0u, 0x0089fa38u); /* ShoppingCart_QR.fng */
+    if ((redux_call_cdecl(c, FN_IS_IN_BACKROOM, 0, NULL) & 0xffu) != 0u &&
+        (redux_call_cdecl(c, FN_IS_CAREER_MODE, 0, NULL) & 0xffu) == 0u) {
+        wr32(0x00905ed0u, 0x0089fa24u); /* ShoppingCart_QR.fng */
     }
 }
 
@@ -1046,17 +1054,20 @@ void native_007a60e0(X86 *c) {
         fn_007a60e0(c);
         return;
     }
+    uint32_t esp = c->r[R_ESP];
+    uint32_t ret = rd32(esp);
     if ((redux_call_cdecl(c, FN_IS_IN_BACKROOM, 0, NULL) & 0xffu) != 0u) {
         uint32_t z[1] = {0u};
         redux_call_cdecl(c, FN_SET_BACKROOM, 1, z);
-        uint32_t s[1] = {(redux_call_cdecl(c, FN_IS_MY_CARS, 0, NULL) & 0xffu) ? 3u : 1u};
-        uint32_t top = redux_call_cdecl(c, FN_FENG_GET_TOP, 1, s);
-        if (top > 0x10000u)
-            redux_call_thiscall(c, FN_FENG_SHOW_TOP, top, 0, NULL);
-        ret_pop(c, rd32(c->r[R_ESP]), c->r[R_ESP], 4u, rd32(0x00905ea4u));
-        return;
+        uint32_t plat = (redux_call_cdecl(c, FN_IS_CAREER_MODE, 0, NULL) & 0xffu) ? 3u : 1u;
+        set_garage_platform(c, plat);
     }
-    fn_007a60e0(c);
+    uint32_t feng = rd32(FE_MGR_PTR);
+    if (feng > 0x10000u) {
+        uint32_t sw[4] = {rd32(0x00905ea4u), 0u, 0u, 0u};
+        redux_call_thiscall(c, FN_FENG_SWITCH_PKG, feng, 4, sw);
+    }
+    ret_pop(c, ret, esp, 4u, 0u);
 }
 
 void native_007b1210(X86 *c) {
@@ -1077,43 +1088,17 @@ void native_007b1210(X86 *c) {
 }
 
 void native_007bfc50(X86 *c) {
-    if (!redux_config_get()->unl_my_cars_backroom ||
-        (redux_call_cdecl(c, FN_IS_MY_CARS, 0, NULL) & 0xffu) == 0u) {
-        fn_007bfc50(c);
+    fn_007bfc50(c);
+    if (!redux_config_get()->unl_my_cars_backroom)
         return;
+    /* Unlimiter (0x10003810): exiting backroom in My Cars (!IsCareerMode)
+     * restores platform 1 (PLATFORMCRIB.BIN) instead of 3 (CUSTOMIZATION_SHOP.BIN). */
+    if ((redux_call_cdecl(c, FN_IS_IN_BACKROOM, 0, NULL) & 0xffu) == 0u &&
+        (redux_call_cdecl(c, FN_IS_CAREER_MODE, 0, NULL) & 0xffu) == 0u) {
+        uint32_t gm = redux_call_cdecl(c, FN_GET_GARAGE_MGR, 0, NULL);
+        if (gm > 0x10000u)
+            wr32(gm + 0x18u, 1u);
     }
-    uint32_t self = c->r[R_ECX];
-    uint32_t esp = c->r[R_ESP];
-    uint32_t ret = rd32(esp);
-    uint8_t enter_br = (redux_call_cdecl(c, FN_IS_IN_BACKROOM, 0, NULL) & 0xffu) ? 0u : 1u;
-    uint32_t br_args[1] = {enter_br};
-    redux_call_cdecl(c, FN_SET_BACKROOM, 1, br_args);
-    redux_call_thiscall(c, 0x007a66d0u, self, 1, br_args);
-    uint32_t sel = rd32(self + 0x38u);
-    uint32_t saved_idx = sel ? redux_vcall(c, self + 0x2cu, 0x24u, 1, &sel) : 0u;
-    uint32_t mgr = rd32(FE_MGR_PTR);
-    if (mgr > 0x10000u) {
-        uint32_t m_args[3] = {enter_br ? 0xa1caff8du : 0x005c01c5u, rd32(self + 0x10u), 0u};
-        redux_call_thiscall(c, FN_FENG_SEND_MSG, mgr, 3, m_args);
-    }
-    uint32_t slot[1] = {enter_br ? 4u : 3u};
-    uint32_t top = redux_call_cdecl(c, FN_FENG_GET_TOP, 1, slot);
-    if (top > 0x10000u)
-        redux_call_thiscall(c, FN_FENG_SHOW_TOP, top, 0, NULL);
-    redux_call_thiscall(c, 0x007a65c0u, self, 0, NULL);
-    redux_vcall(c, self + 0x2cu, 0x0cu, 0, NULL);
-    redux_vcall(c, self + 0x2cu, 0x3cu, 0, NULL);
-    redux_call_thiscall(c, 0x007bcdb0u, self, 0, NULL);
-    if (rd8(self + 0x129u) != 0u) {
-        wr8(self + 0x2cu + 0xf0u, 0u);
-        wr8(self + 0x2cu + 0xedu, 1u);
-        wr8(self + 0x2cu + 0xeeu, 0u);
-        wr32(self + 0x2cu + 0xe4u, 0u);
-    }
-    uint32_t s_args[1] = {saved_idx};
-    redux_vcall(c, self + 0x2cu, 0x40u, 1, s_args);
-    redux_vcall(c, self, 0x0cu, 0, NULL);
-    ret_pop(c, ret, esp, 4u, 0u);
 }
 
 void native_007bfd30(X86 *c) {

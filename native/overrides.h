@@ -25,6 +25,7 @@
 #define FN_00501640 native_00501640 /* eModel::ReplaceLightMaterial null-this guard */
 #define FN_00756a90 native_00756a90 /* LoaderCarInfo: dynamic CarCount for Unlimiter */
 #define FN_00503380 native_00503380 /* SpeedReflect + Redux startup + extra TPKs */
+#define FN_00662b30 native_00662b30 /* WidescreenFix: load gamepad button icons TPK before GLOBALA */
 #define FN_00585d60 native_00585d60 /* NFSMWHDContentSupport: HDFontSupport (text) */
 #define FN_006d1260 native_006d1260 /* NFSMWHDContentSupport: HDFontSupport (quad UV) */
 #define FN_006c8770 native_006c8770 /* CreateShadowMap: scalable 512..8192 (4096^2 default) */

@@ -9,6 +9,7 @@
 void native_00501640(X86 *c);
 void native_00756a90(X86 *c);
 void native_00503380(X86 *c);
+void native_00662b30(X86 *c);
 void native_00585d60(X86 *c);
 void native_006d1260(X86 *c);
 
@@ -151,23 +152,40 @@ void native_00503380(X86 *c) {
 
         if (redux_flag_enabled(REDUX_FLAG_XENON_EFFECTS, cfg->xenon_contrails))
             redux_xenon_init_pack(c);
-
-        uint32_t flags = rd32(SLOT_REDUX_FLAGS);
-        int icons = (flags & REDUX_FLAG_MOD_OVERRIDE) ? (int)rd32(SLOT_GAMEPAD_ICONS)
-                                                      : cfg->wsf_improve_gamepad;
-        if (icons == 1) {
-            if (redux_host_file_exists("scripts\\buttons-xbox.tpk"))
-                try_load_permanent_tpk(c, "scripts\\buttons-xbox.tpk", "GamepadIcons");
-            else
-                try_load_permanent_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");
-        } else if (icons == 2) {
-            if (redux_host_file_exists("scripts\\buttons-playstation.tpk"))
-                try_load_permanent_tpk(c, "scripts\\buttons-playstation.tpk", "GamepadIcons");
-            else
-                try_load_permanent_tpk(c, "GLOBAL\\XtendedInputButtons.tpk", "GamepadIcons");
-        }
     }
     fn_00503380(c);
+}
+
+/* WidescreenFix: queue buttons-xbox.tpk / buttons-playstation.tpk as a
+ * permanent resource (arg2 = 1) before GLOBALA.BUN/GLOBALB.LZC so it sits at
+ * the head of TexturePackList (0x009173f8) and shadows vanilla PC keys. */
+void native_00662b30(X86 *c) {
+    redux_config_reload();
+    const ReduxConfig *cfg = redux_config_get();
+    uint32_t flags = rd32(SLOT_REDUX_FLAGS);
+    int icons = (flags & REDUX_FLAG_MOD_OVERRIDE) ? (int)rd32(SLOT_GAMEPAD_ICONS)
+                                                  : cfg->wsf_improve_gamepad;
+    const char *tpk = NULL;
+    if (icons == 1) {
+        tpk = redux_host_file_exists("scripts\\buttons-xbox.tpk") ? "scripts\\buttons-xbox.tpk"
+                                                                  : "GLOBAL\\XtendedInputButtons.tpk";
+    } else if (icons == 2) {
+        tpk = redux_host_file_exists("scripts\\buttons-playstation.tpk")
+                  ? "scripts\\buttons-playstation.tpk"
+                  : "GLOBAL\\XtendedInputButtons.tpk";
+    }
+    if (tpk != NULL && redux_host_file_exists(tpk)) {
+        redux_write_guest_cstr(SLOT_STR_SCRATCH, tpk, 128u);
+        uint32_t cr_args[5] = {SLOT_STR_SCRATCH, 1u, 0u, 0u, 0u};
+        uint32_t res = redux_call_cdecl(c, FN_CREATE_RES_FILE, 5, cr_args);
+        if (res > 0x10000u && res < GUEST_SIZE) {
+            uint32_t bl_args[2] = {0u, 0u};
+            redux_call_thiscall(c, FN_RES_BEGIN_LOADING, res, 2, bl_args);
+            fprintf(stderr, "[redux] GamepadIcons: queued permanent resource %s before GLOBALA\n",
+                    tpk);
+        }
+    }
+    fn_00662b30(c);
 }
 
 /* NFSMWHDContentSupport: HDFontSupport logical atlas dimensions. */
