@@ -132,6 +132,19 @@ see the section below once a run has been recorded.
 
 Recorded runs of the pipeline against this executable, newest first.
 
+#### 2026-12-26: Fix cyan/white blown-out fog regression in `native_006d6cf0()`
+
+- **Root cause (`native/redux_textures.c`)**:
+  - Commit `b1bfbbc` added dirty-checking fields (`static_bound`, `has_fog_tod`, `last_surf_refl`, `last_fog_*`, `last_tex_anim`, `last_wave_norm`, `last_2d_noise*`) to `struct NggShaderCache` in `native_006d6cf0()`.
+  - Because `native_006d6cf0()` runs vanilla `fn_006d6cf0(c)` every frame, and `fn_006d6cf0` (`0x006d70f1..0x006d71b7`) unconditionally overwrites the shared `ID3DXEffectPool` parameters `FOG_BR_PLUS_BM` (`+0x63c`), `FOG_ONE_OVER_BRBM` (`+0x664`), and `FOGVALUE` (`+0x704`) on `ShaderList[0]` (`0x0093de78`) with vanilla-scaled values (or uninitialized stack data when `0x008fae38 == 0`), skipping unchanged Redux writes from frame 2 onward left mismatched `FOG_ONE_OVER_BRBM` / `FOGVALUE` paired with Redux's `FOG_CONST1..3`. That blew out fogged world surfaces to bright cyan/white (`(157, 255, 255)`) in both the main menu garage and in-race roads/hillsides/bridges. Zero-initialized `last_surf_refl`, `last_fog_c1`, `last_fog_c2`, and `last_tex_anim` also lacked validity flags.
+- **Fix (`native/redux_textures.c`)**:
+  - Removed the 13 cache-tracking fields from `struct NggShaderCache` and restored unconditional per-frame `redux_fx_set_*` publication in `native_006d6cf0()` while keeping `hd_drain_completed(dev, 4u)` and `ngg_cache_shader()` intact.
+- **Verification**:
+  - Rebuilt and packaged via `tools/build.py --jobs "$(nproc)"` and `tools/build.py --target smoke --jobs "$(nproc)"` (exit `0`; `build/package/SpeedRecomp/SpeedRecomp`, `build/recomp/SpeedRecomp`, and `build/recomp/pop_smoke` updated).
+  - `.venv/bin/python -m pytest -q tests`: `11 passed in 0.05s`.
+  - `smoke/title-to-menu.script` (isolated scratch copy of user `mod-settings.json`, Vulkan caches, and `registry.json`): `RC=0`, `10 of 10 steps`, `7521` presented frames, `non-black: presented 0.918`, `guest exit code: 0`, `undeliverable calls: none`; `smoke_main-menu_present.ppm` inspected — dark warm garage walls, windows, ceiling ladder, graffiti, and floor restored with no cyan/white blowout.
+  - `RECOMP_GPU_VALIDATE=1 smoke/quick-race.script` (isolated scratch profile/registry): `RC=0`, **`0` `VUID-` errors**, `41 of 41 steps`, `10174` presented frames, `non-black: presented 0.997`, `faults=0`, `guest exit code: 0`, `undeliverable calls: none`. Because the faster run reached the race early, `next-1`/`next-2` captured unobstructed 3D racing views (`GO!` at `0.86s`, while `loading`/`race-1..5` showed the translucent `STANDINGS` overlay after a subsequent `RETURN`); visual inspection of `next-1`, `next-2`, `race-1`, `race-3`, and `race-5` confirmed clean sky, distant mountain fog, road asphalt, walls, trees, bridge, rearview mirror, and cars with no cyan/white blowout.
+
 #### 2026-12-23: Full polish & performance pass (Vulkan cache/sub-allocator/pipelining, async HD DDS, 3D audio, controls/overlay, icall profile)
 
 - **Stability & test fixes (`kit/`)**:

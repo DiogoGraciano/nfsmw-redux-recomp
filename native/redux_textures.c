@@ -1185,19 +1185,6 @@ struct NggShaderCache {
     uint32_t h_wave_norm;
     uint32_t h_2d_noise;
     uint32_t h_2d_noise_alt;
-    int static_bound;
-    int has_fog_tod;
-    float last_surf_refl;
-    float last_fog_val;
-    float last_fog_br_bm[4];
-    float last_fog_inv[4];
-    float last_fog_c1[4];
-    float last_fog_c2[4];
-    float last_fog_c3[4];
-    float last_tex_anim[4];
-    uint32_t last_wave_norm;
-    uint32_t last_2d_noise;
-    uint32_t last_2d_noise_alt;
 };
 
 static struct NggShaderCache s_ngg[REDUX_SHADER_LIST_COUNT];
@@ -1343,71 +1330,37 @@ void native_006d6cf0(X86 *c) {
         if (sc->fx != fx)
             ngg_cache_shader(c, sc, fx);
 
-        if (!sc->static_bound) {
-            redux_fx_set_float(c, fx, sc->h_brightness, 2.0f);
-            redux_fx_set_float(c, fx, sc->h_shadow_bias, 0.1f);
-            redux_fx_set_int(c, fx, sc->h_shadow_on, 1u);
-            redux_fx_set_int(c, fx, sc->h_car_shadow_on, 1u);
-            redux_fx_set_vec4(c, fx, sc->h_car_shadow_col, car_shadow_col);
-            redux_fx_set_float(c, fx, sc->h_sky_fog_pos, 1.0f);
-            redux_fx_set_float(c, fx, sc->h_rain, 1.0f);
-            redux_fx_set_float(c, fx, sc->h_metallic, 3.5f);
-            sc->static_bound = 1;
-        }
-        /* Keep COLORWRITEMODE refreshed each frame so shadow/mirror passes cannot drift. */
+        /* Vanilla fn_006d6cf0() overwrites shared ID3DXEffectPool fog parameters
+         * (FOG_BR_PLUS_BM, FOG_ONE_OVER_BRBM, FOGVALUE) on ShaderList[0] every
+         * frame, and shadow/mirror passes mutate COLORWRITEMODE. Re-publish all
+         * NextGenGraphics shader uniforms each frame (~65 non-null handles total). */
+        redux_fx_set_float(c, fx, sc->h_brightness, 2.0f);
+        redux_fx_set_float(c, fx, sc->h_shadow_bias, 0.1f);
+        redux_fx_set_int(c, fx, sc->h_shadow_on, 1u);
+        redux_fx_set_int(c, fx, sc->h_car_shadow_on, 1u);
+        redux_fx_set_vec4(c, fx, sc->h_car_shadow_col, car_shadow_col);
+        redux_fx_set_float(c, fx, sc->h_sky_fog_pos, 1.0f);
+        redux_fx_set_float(c, fx, sc->h_surf_refl, surf_refl);
+        redux_fx_set_float(c, fx, sc->h_rain, 1.0f);
+        redux_fx_set_float(c, fx, sc->h_metallic, 3.5f);
+        redux_fx_set_vec4(c, fx, sc->h_tex_anim, tex_anim);
         redux_fx_set_int(c, fx, sc->h_cw_mode, 7u);
 
-        if (sc->last_surf_refl != surf_refl) {
-            redux_fx_set_float(c, fx, sc->h_surf_refl, surf_refl);
-            sc->last_surf_refl = surf_refl;
-        }
-        if (memcmp(sc->last_tex_anim, tex_anim, sizeof tex_anim) != 0) {
-            redux_fx_set_vec4(c, fx, sc->h_tex_anim, tex_anim);
-            memcpy(sc->last_tex_anim, tex_anim, sizeof tex_anim);
-        }
-
         if (tod != 0u && tod < GUEST_SIZE) {
-            if (!sc->has_fog_tod ||
-                memcmp(sc->last_fog_br_bm, br_plus_bm, sizeof br_plus_bm) != 0) {
-                redux_fx_set_vec4(c, fx, sc->h_fog_br_bm, br_plus_bm);
-                memcpy(sc->last_fog_br_bm, br_plus_bm, sizeof br_plus_bm);
-            }
-            if (!sc->has_fog_tod || memcmp(sc->last_fog_inv, inv_brbm, sizeof inv_brbm) != 0) {
-                redux_fx_set_vec4(c, fx, sc->h_fog_inv, inv_brbm);
-                memcpy(sc->last_fog_inv, inv_brbm, sizeof inv_brbm);
-            }
-            if (!sc->has_fog_tod || sc->last_fog_val != fog_val) {
-                redux_fx_set_float(c, fx, sc->h_fog_val, fog_val);
-                sc->last_fog_val = fog_val;
-            }
-            sc->has_fog_tod = 1;
+            redux_fx_set_vec4(c, fx, sc->h_fog_br_bm, br_plus_bm);
+            redux_fx_set_vec4(c, fx, sc->h_fog_inv, inv_brbm);
+            redux_fx_set_float(c, fx, sc->h_fog_val, fog_val);
         }
-        if (memcmp(sc->last_fog_c1, fog_c1, sizeof fog_c1) != 0) {
-            redux_fx_set_vec4(c, fx, sc->h_fog_c1, fog_c1);
-            memcpy(sc->last_fog_c1, fog_c1, sizeof fog_c1);
-        }
-        if (memcmp(sc->last_fog_c2, fog_c2, sizeof fog_c2) != 0) {
-            redux_fx_set_vec4(c, fx, sc->h_fog_c2, fog_c2);
-            memcpy(sc->last_fog_c2, fog_c2, sizeof fog_c2);
-        }
-        if (memcmp(sc->last_fog_c3, fog_c3, sizeof fog_c3) != 0) {
-            redux_fx_set_vec4(c, fx, sc->h_fog_c3, fog_c3);
-            memcpy(sc->last_fog_c3, fog_c3, sizeof fog_c3);
-        }
+        redux_fx_set_vec4(c, fx, sc->h_fog_c1, fog_c1);
+        redux_fx_set_vec4(c, fx, sc->h_fog_c2, fog_c2);
+        redux_fx_set_vec4(c, fx, sc->h_fog_c3, fog_c3);
 
-        if (g_generic_wave_norm && sc->h_wave_norm && sc->last_wave_norm != g_generic_wave_norm) {
+        if (g_generic_wave_norm && sc->h_wave_norm)
             redux_fx_set_texture(c, fx, sc->h_wave_norm, g_generic_wave_norm);
-            sc->last_wave_norm = g_generic_wave_norm;
-        }
-        if (g_generic_2d_noise && sc->h_2d_noise && sc->last_2d_noise != g_generic_2d_noise) {
+        if (g_generic_2d_noise && sc->h_2d_noise)
             redux_fx_set_texture(c, fx, sc->h_2d_noise, g_generic_2d_noise);
-            sc->last_2d_noise = g_generic_2d_noise;
-        }
-        if (g_generic_2d_noise && sc->h_2d_noise_alt &&
-            sc->last_2d_noise_alt != g_generic_2d_noise) {
+        if (g_generic_2d_noise && sc->h_2d_noise_alt)
             redux_fx_set_texture(c, fx, sc->h_2d_noise_alt, g_generic_2d_noise);
-            sc->last_2d_noise_alt = g_generic_2d_noise;
-        }
 
         if (!logged) {
             if (sc->h_brightness)
